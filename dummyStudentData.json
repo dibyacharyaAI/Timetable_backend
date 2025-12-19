@@ -1,0 +1,183 @@
+[
+  {
+    "studentId": "STU001",
+    "name": "Ahmed Ali",
+    "email": "ahmed.ali@example.com",
+    "courseCode": "CS101"
+  },
+  {
+    "studentId": "STU002",
+    "name": "Fatima Khan",
+    "email": "fatima.khan@example.com",
+    "courseCode": "CS101"
+  },
+  {
+    "studentId": "STU003",
+    "name": "Muhammad Hassan",
+    "email": "muhammad.hassan@example.com",
+    "courseCode": "CS101"
+  },
+  {
+    "studentId": "STU004",
+    "name": "Ayesha Malik",
+    "email": "ayesha.malik@example.com",
+    "courseCode": "CS101"
+  },
+  {
+    "studentId": "STU005",
+    "name": "Bilal Ahmed",
+    "email": "bilal.ahmed@example.com",
+    "courseCode": "CS101"
+  },
+  {
+    "studentId": "STU006",
+    "name": "Sara Riaz",
+    "email": "sara.riaz@example.com",
+    "courseCode": "MATH201"
+  },
+  {
+    "studentId": "STU007",
+    "name": "Usman Ali",
+    "email": "usman.ali@example.com",
+    "courseCode": "MATH201"
+  },
+  {
+    "studentId": "STU008",
+    "name": "Zainab Sheikh",
+    "email": "zainab.sheikh@example.com",
+    "courseCode": "MATH201"
+  },
+  {
+    "studentId": "STU009",
+    "name": "Hamza Khan",
+    "email": "hamza.khan@example.com",
+    "courseCode": "MATH201"
+  },
+  {
+    "studentId": "STU010",
+    "name": "Hira Malik",
+    "email": "hira.malik@example.com",
+    "courseCode": "MATH201"
+  },
+  {
+    "studentId": "STU011",
+    "name": "Ali Raza",
+    "email": "ali.raza@example.com",
+    "courseCode": "PHY301"
+  },
+  {
+    "studentId": "STU012",
+    "name": "Maryam Hassan",
+    "email": "maryam.hassan@example.com",
+    "courseCode": "PHY301"
+  },
+  {
+    "studentId": "STU013",
+    "name": "Omar Farooq",
+    "email": "omar.farooq@example.com",
+    "courseCode": "PHY301"
+  },
+  {
+    "studentId": "STU014",
+    "name": "Amina Shah",
+    "email": "amina.shah@example.com",
+    "courseCode": "PHY301"
+  },
+  {
+    "studentId": "STU015",
+    "name": "Tariq Mehmood",
+    "email": "tariq.mehmood@example.com",
+    "courseCode": "PHY301"
+  },
+  {
+    "studentId": "STU016",
+    "name": "Nida Aslam",
+    "email": "nida.aslam@example.com",
+    "courseCode": "ENG101"
+  },
+  {
+    "studentId": "STU017",
+    "name": "Faisal Iqbal",
+    "email": "faisal.iqbal@example.com",
+    "courseCode": "ENG101"
+  },
+  {
+    "studentId": "STU018",
+    "name": "Rabia Tariq",
+    "email": "rabia.tariq@example.com",
+    "courseCode": "ENG101"
+  },
+  {
+    "studentId": "STU019",
+    "name": "Kamran Ali",
+    "email": "kamran.ali@example.com",
+    "courseCode": "ENG101"
+  },
+  {
+    "studentId": "STU020",
+    "name": "Sanaullah Khan",
+    "email": "sanaullah.khan@example.com",
+    "courseCode": "ENG101"
+  },
+  {
+    "studentId": "STU021",
+    "name": "Iqra Malik",
+    "email": "iqra.malik@example.com",
+    "courseCode": "CS201"
+  },
+  {
+    "studentId": "STU022",
+    "name": "Waseem Ahmed",
+    "email": "waseem.ahmed@example.com",
+    "courseCode": "CS201"
+  },
+  {
+    "studentId": "STU023",
+    "name": "Hina Riaz",
+    "email": "hina.riaz@example.com",
+    "courseCode": "CS201"
+  },
+  {
+    "studentId": "STU024",
+    "name": "Shahid Hassan",
+    "email": "shahid.hassan@example.com",
+    "courseCode": "CS201"
+  },
+  {
+    "studentId": "STU025",
+    "name": "Ayesha Qureshi",
+    "email": "ayesha.qureshi@example.com",
+    "courseCode": "CS201"
+  },
+  {
+    "studentId": "STU026",
+    "name": "Imran Ali",
+    "email": "imran.ali@example.com",
+    "courseCode": "CS101"
+  },
+  {
+    "studentId": "STU027",
+    "name": "Sadia Khan",
+    "email": "sadia.khan@example.com",
+    "courseCode": "MATH201"
+  },
+  {
+    "studentId": "STU028",
+    "name": "Noman Sheikh",
+    "email": "noman.sheikh@example.com",
+    "courseCode": "PHY301"
+  },
+  {
+    "studentId": "STU029",
+    "name": "Areeba Malik",
+    "email": "areeba.malik@example.com",
+    "courseCode": "ENG101"
+  },
+  {
+    "studentId": "STU030",
+    "name": "Zeeshan Ahmed",
+    "email": "zeeshan.ahmed@example.com",
+    "courseCode": "CS201"
+  }
+]
+

@@ -1,0 +1,27 @@
+{
+  "name": "timetable-notification-system",
+  "version": "1.0.0",
+  "description": "Notification system for timetable - sends alerts 30 minutes before classes",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js"
+  },
+  "keywords": [
+    "timetable",
+    "notification",
+    "email",
+    "scheduler"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "node-cron": "^3.0.3",
+    "@sendgrid/mail": "^8.1.0",
+    "dotenv": "^16.3.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2"
+  }
+}
