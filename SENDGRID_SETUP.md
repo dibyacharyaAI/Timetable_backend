@@ -22,7 +22,7 @@ This application now uses SendGrid for sending email notifications. The email se
 
 ### 3. Configure Environment Variables
 
-Create a `.env` file in the project root (or copy from `.env.example` if available) with the following:
+Create a `.env` file in the project root with the following:
 
 ```env
 SENDGRID_API_KEY=your_sendgrid_api_key_here

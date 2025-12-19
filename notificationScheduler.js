@@ -3,33 +3,44 @@ const config = require('./config');
 const StudentDataLoader = require('./studentDataLoader');
 
 class NotificationScheduler {
-  constructor(excelParser, emailService) {
-    this.excelParser = excelParser;
+  constructor(dataSource, emailService) {
+    // dataSource can be excelParser (for Excel) or mongoDataService (for MongoDB)
+    this.dataSource = dataSource;
     this.emailService = emailService;
     this.timetable = [];
     this.enrollments = [];
     this.sentNotifications = new Set(); // Track sent notifications to avoid duplicates
     this.isRunning = false;
+    this.useMongoDB = dataSource && typeof dataSource.getTimetable === 'function';
   }
 
   /**
    * Load timetable and enrollment data
+   * Supports both Excel and MongoDB data sources
    */
   async loadData() {
     try {
       console.log('Loading timetable and enrollment data...');
       
-      // Load timetable (try first sheet or specified sheet)
-      this.timetable = await this.excelParser.parseTimetable();
-      
-      // Load student enrollments from Excel
-      const excelEnrollments = await this.excelParser.parseStudentEnrollments();
-      
-      // Load dummy student data as fallback
-      const dummyEnrollments = StudentDataLoader.loadDummyData();
-      
-      // Merge Excel and dummy data (Excel takes priority)
-      this.enrollments = StudentDataLoader.mergeStudentData(excelEnrollments, dummyEnrollments);
+      if (this.useMongoDB) {
+        // Load from MongoDB
+        console.log('Loading data from MongoDB...');
+        this.timetable = await this.dataSource.getTimetable();
+        this.enrollments = await this.dataSource.getStudentEnrollments();
+      } else {
+        // Load from Excel (backward compatibility)
+        console.log('Loading data from Excel...');
+        this.timetable = await this.dataSource.parseTimetable();
+        
+        // Load student enrollments from Excel
+        const excelEnrollments = await this.dataSource.parseStudentEnrollments();
+        
+        // Load dummy student data as fallback
+        const dummyEnrollments = StudentDataLoader.loadDummyData();
+        
+        // Merge Excel and dummy data (Excel takes priority)
+        this.enrollments = StudentDataLoader.mergeStudentData(excelEnrollments, dummyEnrollments);
+      }
       
       console.log(`Loaded ${this.timetable.length} timetable entries`);
       console.log(`Loaded ${this.enrollments.length} student enrollments`);
@@ -199,10 +210,14 @@ class NotificationScheduler {
   }
 
   /**
-   * Reload data from Excel file
+   * Reload data from data source (MongoDB or Excel)
    */
   async reloadData() {
-    console.log('Reloading data from Excel file...');
+    if (this.useMongoDB) {
+      console.log('Reloading data from MongoDB...');
+    } else {
+      console.log('Reloading data from Excel file...');
+    }
     await this.loadData();
     this.sentNotifications.clear(); // Clear sent notifications when reloading
     console.log('Data reloaded successfully.');

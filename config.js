@@ -1,6 +1,14 @@
 module.exports = {
-  // Excel file path
+  // Excel file path (used only if not using MongoDB)
   timetableFile: 'C:\\Users\\ANALYTICSLIV\\Downloads\\TIME TABLE SCHEME-A -SPRING- 2026.xlsx',
+  
+  // Data source: 'mongodb' or 'excel'
+  dataSource: process.env.DATA_SOURCE || 'mongodb',
+  
+  // MongoDB configuration
+  mongodb: {
+    uri: process.env.MONGODB_URI || 'mongodb://localhost:27017/timetable-system',
+  },
   
   // Notification settings
   notificationTimeBeforeClass: 30, // minutes before class to send notification
@@ -8,7 +16,7 @@ module.exports = {
   // Email configuration (SendGrid)
   email: {
     sendgridApiKey: process.env.SENDGRID_API_KEY,
-    fromEmail: process.env.SENDGRID_FROM_EMAIL || process.env.EMAIL_USER, // Fallback to EMAIL_USER for backward compatibility
+    fromEmail: process.env.SENDGRID_FROM_EMAIL,
   },
   
   // Check interval (in minutes) - how often to check for upcoming classes
