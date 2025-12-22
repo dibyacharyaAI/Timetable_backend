@@ -3,8 +3,6 @@ const ExcelParser = require('./excelParser');
 const EmailService = require('./emailService');
 const NotificationScheduler = require('./notificationScheduler');
 const config = require('./config');
-const database = require('./config/database');
-const mongoDataService = require('./services/mongoDataService');
 const path = require('path');
 
 class TimetableNotificationSystem {
@@ -24,25 +22,15 @@ class TimetableNotificationSystem {
       console.log('='.repeat(60));
       console.log('');
 
-      // Initialize Data Source
-      let dataSource;
-      if (config.dataSource === 'mongodb') {
-        console.log('1. Connecting to MongoDB...');
-        await database.connect();
-        dataSource = mongoDataService;
-        console.log('   Using MongoDB as data source');
-        console.log('');
-      } else {
-        console.log('1. Initializing Excel Parser...');
-        this.excelParser = new ExcelParser(config.timetableFile);
-        await this.excelParser.loadWorkbook();
-        dataSource = this.excelParser;
-        
-        // Show available sheets
-        const sheetNames = this.excelParser.getSheetNames();
-        console.log(`   Found ${sheetNames.length} sheet(s): ${sheetNames.join(', ')}`);
-        console.log('');
-      }
+      // Initialize Excel Parser
+      console.log('1. Initializing Excel Parser...');
+      this.excelParser = new ExcelParser(config.timetableFile);
+      await this.excelParser.loadWorkbook();
+      
+      // Show available sheets
+      const sheetNames = this.excelParser.getSheetNames();
+      console.log(`   Found ${sheetNames.length} sheet(s): ${sheetNames.join(', ')}`);
+      console.log('');
 
       // Initialize Email Service
       console.log('2. Initializing Email Service...');
@@ -52,7 +40,7 @@ class TimetableNotificationSystem {
 
       // Initialize Notification Scheduler
       console.log('3. Initializing Notification Scheduler...');
-      this.scheduler = new NotificationScheduler(dataSource, this.emailService);
+      this.scheduler = new NotificationScheduler(this.excelParser, this.emailService);
       await this.scheduler.loadData();
       console.log('');
 
@@ -65,15 +53,9 @@ class TimetableNotificationSystem {
     } catch (error) {
       console.error('Error initializing system:', error.message);
       console.error('\nPlease check:');
-      if (config.dataSource === 'mongodb') {
-        console.error('1. MongoDB connection string is set in .env file (MONGODB_URI)');
-        console.error('2. MongoDB server is running and accessible');
-      } else {
-        console.error('1. Excel file path is correct');
-        console.error('2. Excel file format matches expected structure');
-      }
-      console.error('3. SendGrid API key is set in .env file (SENDGRID_API_KEY)');
-      console.error('4. SendGrid sender email is set in .env file (SENDGRID_FROM_EMAIL)');
+      console.error('1. Excel file path is correct');
+      console.error('2. Email credentials are set in .env file');
+      console.error('3. Excel file format matches expected structure');
       throw error;
     }
   }
@@ -119,7 +101,7 @@ class TimetableNotificationSystem {
 
     const testStudent = {
       name: 'Test Student',
-      email: testEmail || config.email.fromEmail,
+      email: testEmail || config.email.auth.user,
       studentId: 'TEST001'
     };
 

@@ -16,7 +16,7 @@ A Node.js application that automatically sends email notifications to students 3
 - Node.js (v14 or higher)
 - npm or yarn
 - Excel file with timetable and student enrollment data
-- SendGrid account for sending email notifications
+- Email account (Gmail, Outlook, etc.) for sending notifications
 
 ## Installation
 
@@ -31,14 +31,12 @@ A Node.js application that automatically sends email notifications to students 3
    ```
 
 3. **Configure environment variables:**
-   - Create a `.env` file in the project root
-   - Add your SendGrid credentials:
+   - Copy `.env.example` to `.env`
+   - Update email credentials in `.env`:
      ```env
-     SENDGRID_API_KEY=your_sendgrid_api_key_here
-     SENDGRID_FROM_EMAIL=your-verified-email@yourdomain.com
-     TIMEZONE=Asia/Karachi
+     EMAIL_USER=your-email@gmail.com
+     EMAIL_PASSWORD=your-app-password
      ```
-   - See `SENDGRID_SETUP.md` for detailed setup instructions
 
 4. **Update configuration:**
    - Edit `config.js` to set the path to your Excel file
@@ -58,9 +56,6 @@ Should contain columns for:
 - **Instructor** (optional)
 
 ### Student Enrollment Sheet
-
-**Important:** Use **one row per enrollment**. If a student is enrolled in multiple courses, create multiple rows.
-
 Should contain columns for:
 - **Student ID** (optional)
 - **Name** (student name)
@@ -75,16 +70,12 @@ Should contain columns for:
 | Monday | 09:00-10:30 | CS101 | Intro to CS | R101 | Dr. Smith |
 | Tuesday | 14:00-15:30 | MATH201 | Calculus | R205 | Prof. Jones |
 
-**Enrollment Sheet (One Row Per Enrollment):**
+**Enrollment Sheet:**
 | Student ID | Name | Email | Course Code |
 |------------|------|-------|-------------|
 | S001 | John Doe | john@example.com | CS101 |
-| S001 | John Doe | john@example.com | MATH201 |
 | S002 | Jane Smith | jane@example.com | CS101 |
-| S002 | Jane Smith | jane@example.com | PHY301 |
 | S003 | Bob Johnson | bob@example.com | MATH201 |
-
-**📋 For detailed format guide with 1000+ students, see `STUDENT_DATA_FORMAT.md`**
 
 ## Usage
 
@@ -127,30 +118,24 @@ Edit `config.js` to customize:
 
 ## Email Setup
 
-This application uses **SendGrid** for sending email notifications. The email service is centralized in `emailService.js` for easy maintenance.
+### Gmail
 
-### SendGrid Setup
+1. Enable 2-Factor Authentication on your Google account
+2. Generate an "App Password":
+   - Go to https://myaccount.google.com/apppasswords
+   - Create a new app password for "Mail"
+3. Use the app password in your `.env` file
 
-1. **Sign up for SendGrid**: Create a free account at [https://sendgrid.com](https://sendgrid.com)
+### Other Email Providers
 
-2. **Get API Key**:
-   - Go to Settings → API Keys in SendGrid dashboard
-   - Create a new API key with "Full Access" or "Restricted Access" (Mail Send permission)
-   - Copy the API key
+Update the email configuration in `config.js` or `.env`:
 
-3. **Verify Sender Email**:
-   - Go to Settings → Sender Authentication
-   - Verify a Single Sender email address
-   - Use this verified email as `SENDGRID_FROM_EMAIL`
-
-4. **Configure `.env` file**:
-   ```env
-   SENDGRID_API_KEY=SG.your_api_key_here
-   SENDGRID_FROM_EMAIL=noreply@yourdomain.com
-   TIMEZONE=Asia/Karachi
-   ```
-
-For detailed instructions, see `SENDGRID_SETUP.md`.
+```env
+EMAIL_SERVICE=outlook
+EMAIL_HOST=smtp-mail.outlook.com
+EMAIL_PORT=587
+EMAIL_SECURE=false
+```
 
 ## Project Structure
 
@@ -178,11 +163,10 @@ timetable-notification-system/
 
 ### Email Not Sending
 
-- Verify SendGrid API key is set correctly in `.env` (SENDGRID_API_KEY)
-- Ensure sender email is verified in SendGrid dashboard (SENDGRID_FROM_EMAIL)
-- Check that your SendGrid account is active and not suspended
-- Review console logs for SendGrid error messages
-- Verify API key has "Mail Send" permissions
+- Verify email credentials in `.env`
+- For Gmail, ensure you're using an App Password, not your regular password
+- Check email service settings (host, port, secure)
+- Review console logs for error messages
 
 ### Excel File Not Loading
 

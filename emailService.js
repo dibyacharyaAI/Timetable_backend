@@ -1,30 +1,33 @@
-const sgMail = require('@sendgrid/mail');
+const nodemailer = require('nodemailer');
 const config = require('./config');
 
 class EmailService {
   constructor() {
+    this.transporter = null;
     this.initialized = false;
   }
 
   /**
-   * Initialize SendGrid email service
+   * Initialize email transporter
    */
   async initialize() {
     try {
-      // Validate SendGrid API key
-      if (!config.email.sendgridApiKey) {
-        throw new Error('SendGrid API key not configured. Please set SENDGRID_API_KEY in .env file');
+      // Validate email configuration
+      if (!config.email.auth.user || !config.email.auth.pass) {
+        throw new Error('Email credentials not configured. Please set EMAIL_USER and EMAIL_PASSWORD in .env file');
       }
 
-      // Set SendGrid API key
-      sgMail.setApiKey(config.email.sendgridApiKey);
+      this.transporter = nodemailer.createTransport({
+        service: config.email.service,
+        host: config.email.host,
+        port: config.email.port,
+        secure: config.email.secure,
+        auth: config.email.auth
+      });
 
-      // Validate sender email
-      if (!config.email.fromEmail) {
-        throw new Error('Sender email not configured. Please set SENDGRID_FROM_EMAIL in .env file');
-      }
-
-      console.log('Email service (SendGrid) initialized successfully');
+      // Verify connection
+      await this.transporter.verify();
+      console.log('Email service initialized successfully');
       this.initialized = true;
       return true;
     } catch (error) {
@@ -117,28 +120,18 @@ This is an automated notification from the Timetable Notification System.
     `;
 
     try {
-      const msg = {
+      const info = await this.transporter.sendMail({
+        from: `"Timetable System" <${config.email.auth.user}>`,
         to: email,
-        from: {
-          email: config.email.fromEmail,
-          name: 'Timetable System'
-        },
         subject: subject,
         text: text,
         html: html
-      };
+      });
 
-      const response = await sgMail.send(msg);
-      
-      // SendGrid response structure
-      const messageId = response[0]?.headers?.['x-message-id'] || 'unknown';
-      console.log(`Email sent successfully to ${email} (Message ID: ${messageId})`);
-      return { success: true, messageId: messageId };
+      console.log(`Email sent successfully to ${email} (Message ID: ${info.messageId})`);
+      return { success: true, messageId: info.messageId };
     } catch (error) {
       console.error(`Error sending email to ${email}:`, error.message);
-      if (error.response) {
-        console.error('SendGrid error details:', error.response.body);
-      }
       return { success: false, error: error.message };
     }
   }
