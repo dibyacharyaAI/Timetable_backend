@@ -145,6 +145,143 @@ async function parseTimetable(sheetName = null) {
 }
 
 /**
+ * Parse timetable for the specific layout used in "Scheme B"
+ * This sheet contains all days, with columns:
+ * A: Day (header only)
+ * B: Section
+ * C: Room No (8.00–10.00)
+ * D: 8.00–10.00
+ * E: Room No (10.20–11.20)
+ * F: 10.20–11.20
+ * G: 12.30–1.30
+ * H: Room No (12.30–1.30)
+ * I: 2.00–3.00 (Elective)
+ * J: 3.20–4.20
+ * K: 4.20–5.20
+ *
+ * We convert this matrix to one entry per class with:
+ * - day (1–7, based on block order)
+ * - time (parsed from header text)
+ * - courseCode/courseName from the cell
+ * - room from the appropriate room column
+ */
+async function parseTimetableSchemeB(sheetName = 'Scheme-B') {
+  if (!workbook) {
+    throw new Error('Workbook not loaded. Call loadWorkbook() first.');
+  }
+
+  const sheet = workbook.getWorksheet(sheetName);
+  if (!sheet) {
+    throw new Error(`Sheet "${sheetName}" not found`);
+  }
+
+  const timetable = [];
+
+  // Helper to parse time range like "8.00 - 10.00" or "10.20 – 11.20"
+  function parseTimeRange(label) {
+    if (!label) return null;
+    const str = String(label).replace(/[–—]/g, '-');
+    const m = str.match(/(\d{1,2})\.?(\d{2})?\s*-\s*(\d{1,2})\.?(\d{2})?/);
+    if (!m) return null;
+    const sHour = parseInt(m[1], 10);
+    const sMin = m[2] ? parseInt(m[2], 10) : 0;
+    const eHour = parseInt(m[3], 10);
+    const eMin = m[4] ? parseInt(m[4], 10) : 0;
+    return {
+      start: { hour: sHour, minute: sMin },
+      end: { hour: eHour, minute: eMin }
+    };
+  }
+
+  // Time slots and their corresponding subject/room columns
+  // Adjust these if your columns change
+  const SLOT_CONFIG = [
+    { subjectCol: 4, roomCol: 3 }, // 8.00–10.00
+    { subjectCol: 6, roomCol: 5 }, // 10.20–11.20
+    { subjectCol: 7, roomCol: 8 }, // 12.30–1.30 (room often in H)
+    { subjectCol: 9, roomCol: null }, // 2.00–3.00 (no explicit room column)
+    { subjectCol: 10, roomCol: null }, // 3.20–4.20
+    { subjectCol: 11, roomCol: null }  // 4.20–5.20
+  ];
+
+  let currentDay = 1; // Start at Monday; increment when we hit new "Day/Section" block
+  let headerRow = null;
+  let slotMeta = null;
+
+  sheet.eachRow((row, rowNumber) => {
+    const B = row.getCell(2).value && String(row.getCell(2).value).trim();
+    const A = row.getCell(1).value && String(row.getCell(1).value).trim();
+
+    // Detect header row for a block (B = "Section")
+    if (B && B.toLowerCase() === 'section') {
+      headerRow = row;
+      slotMeta = SLOT_CONFIG.map(cfg => {
+        const headerCell = headerRow.getCell(cfg.subjectCol);
+        const label = headerCell && headerCell.value ? String(headerCell.value).trim() : '';
+        return {
+          subjectCol: cfg.subjectCol,
+          roomCol: cfg.roomCol,
+          time: parseTimeRange(label)
+        };
+      });
+
+      // When we encounter a new header after having processed one, treat it as next day
+      if (rowNumber > 1) {
+        currentDay += 1;
+        // Keep day value in 1–7 range to satisfy schema
+        currentDay = ((currentDay - 1) % 7) + 1;
+      }
+      return;
+    }
+
+    // Skip until we have a header row and slot metadata
+    if (!headerRow || !slotMeta) {
+      return;
+    }
+
+    // Stop at completely empty rows
+    const isEmpty = row.values.every(v => v === null || String(v).trim() === '');
+    if (isEmpty) {
+      return;
+    }
+
+    // A crude guard: if column B doesn't look like a section (e.g., "A1"), skip
+    const section = B;
+    if (!section || section.toLowerCase() === 'section') {
+      return;
+    }
+
+    // For each time slot column, if there is text, create an entry
+    for (const slot of slotMeta) {
+      const subjectCell = row.getCell(slot.subjectCol);
+      const subject = subjectCell && subjectCell.value ? String(subjectCell.value).trim() : '';
+      if (!subject) continue;
+
+      const room =
+        slot.roomCol
+          ? (row.getCell(slot.roomCol).value ? String(row.getCell(slot.roomCol).value).trim() : '')
+          : '';
+
+      const time = slot.time;
+      if (!time || !time.start) continue;
+
+      timetable.push({
+        day: currentDay,
+        time,
+        courseCode: subject.toUpperCase(),
+        courseName: subject,
+        room,
+        instructor: '',
+        rawRow: [A, section, room, subject]
+      });
+    }
+  });
+
+  console.log(`Parsed ${timetable.length} timetable entries from sheet "${sheet.name}" (Scheme B layout)`);
+  return timetable;
+}
+
+/**
  * Parse student enrollment data
  * Assumes format with: Student ID, Name, Email, Course Code, etc.
  */
@@ -340,5 +477,6 @@ module.exports = {
   loadWorkbook,
   getSheetNames,
   parseTimetable,
-  parseStudentEnrollments
+  parseStudentEnrollments,
+  parseTimetableSchemeB
 };

@@ -7,7 +7,9 @@
     "start": "node index.js",
     "dev": "nodemon index.js",
     "api": "node api/server.js",
-    "api:dev": "nodemon api/server.js"
+    "api:dev": "nodemon api/server.js",
+    "import:timetable": "node scripts/importTimetableFromExcel.js",
+    "import:students:csv": "node scripts/importStudentsFromCsv.js"
   },
   "keywords": [
     "timetable",
