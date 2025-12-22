@@ -89,6 +89,9 @@ async function saveOrUpdateStudent(studentData) {
       student.studentId = studentData.studentId || student.studentId;
       student.phone = studentData.phone || student.phone;
       student.isActive = studentData.isActive !== undefined ? studentData.isActive : student.isActive;
+      if (studentData.role) {
+        student.role = studentData.role;
+      }
       await student.save();
     } else {
       // Create new student
@@ -126,8 +129,13 @@ async function saveEnrollments(enrollmentsData) {
           student = await Student.create({
             name: enrollment.name,
             email: enrollment.email.toLowerCase(),
-            studentId: enrollment.studentId || null
+            studentId: enrollment.studentId || null,
+            role: enrollment.role || 'student'
           });
+        } else if (enrollment.role && student.role !== enrollment.role) {
+          // Optionally update role if provided
+          student.role = enrollment.role;
+          await student.save();
         }
 
         // Check if enrollment already exists

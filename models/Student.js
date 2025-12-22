@@ -25,6 +25,12 @@ const studentSchema = new mongoose.Schema({
     index: true,
     match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email address']
   },
+  role: {
+    type: String,
+    enum: ['student', 'teacher'],
+    default: 'student',
+    index: true
+  },
   phone: {
     type: String,
     trim: true

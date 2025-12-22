@@ -7,7 +7,7 @@ const { saveEnrollments } = require('../services/mongoDataService');
 
 /**
  * Simple CSV parser for small files.
- * Expects header row: Student ID,Name,Email,Course Code
+ * Expects header row: Student ID,Name,Email,Role,Course Code
  */
 function parseCsv(filePath) {
   const raw = fs.readFileSync(filePath, 'utf8');
@@ -25,10 +25,11 @@ function parseCsv(filePath) {
   const studentIdIdx = header.indexOf('student id');
   const nameIdx = header.indexOf('name');
   const emailIdx = header.indexOf('email');
+  const roleIdx = header.indexOf('role');
   const courseCodeIdx = header.indexOf('course code');
 
   if (nameIdx === -1 || emailIdx === -1 || courseCodeIdx === -1) {
-    throw new Error('CSV header must contain at least Name, Email, Course Code (and optionally Student ID)');
+    throw new Error('CSV header must contain at least Name, Email, Course Code (and optionally Student ID, Role)');
   }
 
   const enrollments = [];
@@ -40,6 +41,7 @@ function parseCsv(filePath) {
     const studentId = studentIdIdx !== -1 ? (cols[studentIdIdx] || '').trim() : '';
     const name = (cols[nameIdx] || '').trim();
     const email = (cols[emailIdx] || '').trim();
+    const roleRaw = roleIdx !== -1 ? (cols[roleIdx] || '').trim().toLowerCase() : '';
     const courseCode = (cols[courseCodeIdx] || '').trim();
 
     if (!name || !email || !courseCode) {
@@ -47,10 +49,13 @@ function parseCsv(filePath) {
       continue;
     }
 
+    const role = roleRaw === 'teacher' ? 'teacher' : 'student';
+
     enrollments.push({
       studentId,
       name,
       email,
+      role,
       courseCode,
       semester: 'SPRING-2026'
     });
