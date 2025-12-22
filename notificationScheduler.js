@@ -1,205 +1,264 @@
 const cron = require('node-cron');
 const config = require('./config');
 
-class NotificationScheduler {
-  constructor(excelParser, emailService) {
-    this.excelParser = excelParser;
-    this.emailService = emailService;
-    this.timetable = [];
-    this.enrollments = [];
-    this.sentNotifications = new Set(); // Track sent notifications to avoid duplicates
-    this.isRunning = false;
-  }
+// Module-level state for scheduler
+let timetable = [];
+let enrollments = [];
+let sentNotifications = new Set(); // Track sent notifications to avoid duplicates
+let isRunning = false;
+let cronJob = null;
+let useMongoDB = false;
 
-  /**
-   * Load timetable and enrollment data
-   */
-  async loadData() {
-    try {
-      console.log('Loading timetable and enrollment data...');
-      
-      // Load timetable (try first sheet or specified sheet)
-      this.timetable = await this.excelParser.parseTimetable();
-      
-      // Load student enrollments
-      this.enrollments = await this.excelParser.parseStudentEnrollments();
-      
-      console.log(`Loaded ${this.timetable.length} timetable entries`);
-      console.log(`Loaded ${this.enrollments.length} student enrollments`);
-      
-      return true;
-    } catch (error) {
-      console.error('Error loading data:', error.message);
-      throw error;
-    }
-  }
-
-  /**
-   * Get current day of week (1 = Monday, 7 = Sunday)
-   */
-  getCurrentDay() {
-    const now = new Date();
-    const day = now.getDay(); // 0 = Sunday, 1 = Monday, etc.
-    return day === 0 ? 7 : day; // Convert to 1-7 format
-  }
-
-  /**
-   * Get current time in minutes since midnight
-   */
-  getCurrentTimeInMinutes() {
-    const now = new Date();
-    return now.getHours() * 60 + now.getMinutes();
-  }
-
-  /**
-   * Convert time object to minutes since midnight
-   */
-  timeToMinutes(time) {
-    if (!time || !time.start) return null;
-    return time.start.hour * 60 + time.start.minute;
-  }
-
-  /**
-   * Check for upcoming classes and send notifications
-   */
-  async checkAndNotify() {
-    if (this.isRunning) {
-      console.log('Notification check already in progress, skipping...');
-      return;
-    }
-
-    this.isRunning = true;
-    const currentDay = this.getCurrentDay();
-    const currentTime = this.getCurrentTimeInMinutes();
-    const notificationTime = config.notificationTimeBeforeClass; // 30 minutes
-
-    console.log(`\n[${new Date().toLocaleString()}] Checking for classes starting in ${notificationTime} minutes...`);
-
-    const upcomingClasses = [];
+/**
+ * Load timetable and enrollment data from MongoDB or Excel
+ */
+async function loadSchedulerData(parseTimetableFn = null, parseStudentEnrollmentsFn = null) {
+  try {
+    console.log('Loading timetable and enrollment data...');
     
-    // Find classes happening today that start in 30 minutes
-    for (const classEntry of this.timetable) {
-      if (classEntry.day !== currentDay) continue;
-
-      const classStartTime = this.timeToMinutes(classEntry.time);
-      if (!classStartTime) continue;
-
-      // Calculate time difference
-      const timeDifference = classStartTime - currentTime;
-
-      // Check if class starts in exactly 30 minutes (with 2-minute tolerance)
-      if (timeDifference >= notificationTime - 2 && timeDifference <= notificationTime + 2) {
-        // Create unique key for this notification
-        const notificationKey = `${classEntry.courseCode}-${classEntry.day}-${classStartTime}-${new Date().toDateString()}`;
-        
-        // Skip if already sent
-        if (this.sentNotifications.has(notificationKey)) {
-          continue;
-        }
-
-        // Find enrolled students for this course
-        const enrolledStudents = this.enrollments.filter(
-          enrollment => enrollment.courseCode.toUpperCase() === classEntry.courseCode.toUpperCase()
-        );
-
-        if (enrolledStudents.length > 0) {
-          upcomingClasses.push({
-            classInfo: classEntry,
-            students: enrolledStudents,
-            notificationKey
-          });
-        }
-      }
-    }
-
-    if (upcomingClasses.length === 0) {
-      console.log('No classes found starting in 30 minutes.');
-      this.isRunning = false;
-      return;
-    }
-
-    console.log(`Found ${upcomingClasses.length} class(es) starting in ${notificationTime} minutes`);
-
-    // Send notifications
-    for (const upcomingClass of upcomingClasses) {
-      const { classInfo, students, notificationKey } = upcomingClass;
+    // Check if MongoDB is available
+    const { isDatabaseConnected } = require('./config/database');
+    const { getTimetableEntries } = require('./services/mongoDataService');
+    const { getEnrollmentModel } = require('./models/Enrollment');
+    const { getStudentModel } = require('./models/Student');
+    
+    if (isDatabaseConnected()) {
+      useMongoDB = true;
+      console.log('Using MongoDB as data source...');
       
-      console.log(`\nSending notifications for: ${classInfo.courseCode} - ${classInfo.courseName}`);
-      console.log(`  Time: ${classInfo.time.start.hour}:${String(classInfo.time.start.minute).padStart(2, '0')}`);
-      console.log(`  Room: ${classInfo.room || 'N/A'}`);
-      console.log(`  Students enrolled: ${students.length}`);
-
-      const notifications = students.map(student => ({
-        student,
-        classInfo
+      // Load from MongoDB
+      timetable = await getTimetableEntries();
+      
+      // Get enrollments with student data
+      const Enrollment = getEnrollmentModel();
+      const Student = getStudentModel();
+      const enrollmentDocs = await Enrollment.find({ isActive: true }).populate('student');
+      
+      enrollments = enrollmentDocs.map(enrollment => ({
+        studentId: enrollment.student.studentId || '',
+        name: enrollment.student.name,
+        email: enrollment.student.email,
+        courseCode: enrollment.courseCode
       }));
-
-      // Send emails
-      await this.emailService.sendBulkNotifications(notifications);
-
-      // Mark as sent
-      this.sentNotifications.add(notificationKey);
+      
+      console.log(`Loaded ${timetable.length} timetable entries from MongoDB`);
+      console.log(`Loaded ${enrollments.length} student enrollments from MongoDB`);
+    } else if (parseTimetableFn && parseStudentEnrollmentsFn) {
+      useMongoDB = false;
+      console.log('Using Excel file as data source...');
+      
+      // Load from Excel (fallback)
+      timetable = await parseTimetableFn();
+      enrollments = await parseStudentEnrollmentsFn();
+      
+      console.log(`Loaded ${timetable.length} timetable entries from Excel`);
+      console.log(`Loaded ${enrollments.length} student enrollments from Excel`);
+    } else {
+      throw new Error('No data source available. Either connect to MongoDB or provide Excel parsing functions.');
     }
-
-    // Clean up old notification keys (older than 24 hours)
-    this.cleanupOldNotifications();
-
-    this.isRunning = false;
-    console.log('Notification check complete.\n');
-  }
-
-  /**
-   * Clean up old notification keys to prevent memory buildup
-   */
-  cleanupOldNotifications() {
-    // Simple cleanup: if we have more than 1000 keys, clear all
-    // In production, you might want to track timestamps and remove keys older than 24 hours
-    if (this.sentNotifications.size > 1000) {
-      console.log('Cleaning up old notification keys...');
-      this.sentNotifications.clear();
-    }
-  }
-
-  /**
-   * Start the scheduler
-   */
-  start() {
-    // Check every X minutes (as configured)
-    const cronExpression = `*/${config.checkInterval} * * * *`; // Every X minutes
     
-    console.log(`Starting notification scheduler (checking every ${config.checkInterval} minutes)...`);
-    
-    // Run immediately on start
-    this.checkAndNotify().catch(err => {
-      console.error('Error in initial notification check:', err);
-    });
-
-    // Schedule periodic checks
-    cron.schedule(cronExpression, () => {
-      this.checkAndNotify().catch(err => {
-        console.error('Error in scheduled notification check:', err);
-      });
-    });
-
-    console.log('Notification scheduler started successfully!');
-  }
-
-  /**
-   * Manually trigger a notification check (useful for testing)
-   */
-  async triggerCheck() {
-    await this.checkAndNotify();
-  }
-
-  /**
-   * Reload data from Excel file
-   */
-  async reloadData() {
-    console.log('Reloading data from Excel file...');
-    await this.loadData();
-    this.sentNotifications.clear(); // Clear sent notifications when reloading
-    console.log('Data reloaded successfully.');
+    return true;
+  } catch (error) {
+    console.error('Error loading data:', error.message);
+    throw error;
   }
 }
 
-module.exports = NotificationScheduler;
+/**
+ * Get current day of week (1 = Monday, 7 = Sunday)
+ */
+function getCurrentDay() {
+  const now = new Date();
+  const day = now.getDay(); // 0 = Sunday, 1 = Monday, etc.
+  return day === 0 ? 7 : day; // Convert to 1-7 format
+}
+
+/**
+ * Get current time in minutes since midnight
+ */
+function getCurrentTimeInMinutes() {
+  const now = new Date();
+  return now.getHours() * 60 + now.getMinutes();
+}
+
+/**
+ * Convert time object to minutes since midnight
+ */
+function timeToMinutes(time) {
+  if (!time || !time.start) return null;
+  return time.start.hour * 60 + time.start.minute;
+}
+
+/**
+ * Check for upcoming classes and send notifications
+ */
+async function checkAndNotify(sendBulkNotificationsFn) {
+  if (isRunning) {
+    console.log('Notification check already in progress, skipping...');
+    return;
+  }
+
+  isRunning = true;
+  const currentDay = getCurrentDay();
+  const currentTime = getCurrentTimeInMinutes();
+  const notificationTime = config.notificationTimeBeforeClass; // 30 minutes
+
+  console.log(`\n[${new Date().toLocaleString()}] Checking for classes starting in ${notificationTime} minutes...`);
+
+  const upcomingClasses = [];
+  
+  // Find classes happening today that start in 30 minutes
+  for (const classEntry of timetable) {
+    if (classEntry.day !== currentDay) continue;
+
+    const classStartTime = timeToMinutes(classEntry.time);
+    if (!classStartTime) continue;
+
+    // Calculate time difference
+    const timeDifference = classStartTime - currentTime;
+
+    // Check if class starts in exactly 30 minutes (with 2-minute tolerance)
+    if (timeDifference >= notificationTime - 2 && timeDifference <= notificationTime + 2) {
+      // Create unique key for this notification
+      const notificationKey = `${classEntry.courseCode}-${classEntry.day}-${classStartTime}-${new Date().toDateString()}`;
+      
+      // Skip if already sent
+      if (sentNotifications.has(notificationKey)) {
+        continue;
+      }
+
+      // Find enrolled students for this course
+      const enrolledStudents = enrollments.filter(
+        enrollment => enrollment.courseCode.toUpperCase() === classEntry.courseCode.toUpperCase()
+      );
+
+      if (enrolledStudents.length > 0) {
+        upcomingClasses.push({
+          classInfo: classEntry,
+          students: enrolledStudents,
+          notificationKey
+        });
+      }
+    }
+  }
+
+  if (upcomingClasses.length === 0) {
+    console.log('No classes found starting in 30 minutes.');
+    isRunning = false;
+    return;
+  }
+
+  console.log(`Found ${upcomingClasses.length} class(es) starting in ${notificationTime} minutes`);
+
+  // Send notifications
+  for (const upcomingClass of upcomingClasses) {
+    const { classInfo, students, notificationKey } = upcomingClass;
+    
+    console.log(`\nSending notifications for: ${classInfo.courseCode} - ${classInfo.courseName}`);
+    console.log(`  Time: ${classInfo.time.start.hour}:${String(classInfo.time.start.minute).padStart(2, '0')}`);
+    console.log(`  Room: ${classInfo.room || 'N/A'}`);
+    console.log(`  Students enrolled: ${students.length}`);
+
+    const notifications = students.map(student => ({
+      student,
+      classInfo
+    }));
+
+    // Send emails
+    await sendBulkNotificationsFn(notifications);
+
+    // Mark as sent
+    sentNotifications.add(notificationKey);
+  }
+
+  // Clean up old notification keys (older than 24 hours)
+  cleanupOldNotifications();
+
+  isRunning = false;
+  console.log('Notification check complete.\n');
+}
+
+/**
+ * Clean up old notification keys to prevent memory buildup
+ */
+function cleanupOldNotifications() {
+  // Simple cleanup: if we have more than 1000 keys, clear all
+  // In production, you might want to track timestamps and remove keys older than 24 hours
+  if (sentNotifications.size > 1000) {
+    console.log('Cleaning up old notification keys...');
+    sentNotifications.clear();
+  }
+}
+
+/**
+ * Start the scheduler
+ */
+function startScheduler(sendBulkNotificationsFn) {
+  // Check every X minutes (as configured)
+  const cronExpression = `*/${config.checkInterval} * * * *`; // Every X minutes
+  
+  console.log(`Starting notification scheduler (checking every ${config.checkInterval} minutes)...`);
+  
+  // Run immediately on start
+  checkAndNotify(sendBulkNotificationsFn).catch(err => {
+    console.error('Error in initial notification check:', err);
+  });
+
+  // Schedule periodic checks
+  cronJob = cron.schedule(cronExpression, () => {
+    checkAndNotify(sendBulkNotificationsFn).catch(err => {
+      console.error('Error in scheduled notification check:', err);
+    });
+  });
+
+  console.log('Notification scheduler started successfully!');
+}
+
+/**
+ * Stop the scheduler
+ */
+function stopScheduler() {
+  if (cronJob) {
+    cronJob.stop();
+    cronJob = null;
+    console.log('Notification scheduler stopped.');
+  }
+}
+
+/**
+ * Manually trigger a notification check (useful for testing)
+ */
+async function triggerCheck(sendBulkNotificationsFn) {
+  await checkAndNotify(sendBulkNotificationsFn);
+}
+
+/**
+ * Reload data from MongoDB or Excel file
+ */
+async function reloadSchedulerData(parseTimetableFn = null, parseStudentEnrollmentsFn = null) {
+  console.log('Reloading data...');
+  await loadSchedulerData(parseTimetableFn, parseStudentEnrollmentsFn);
+  sentNotifications.clear(); // Clear sent notifications when reloading
+  console.log('Data reloaded successfully.');
+}
+
+/**
+ * Get current scheduler state (for status display)
+ */
+function getSchedulerState() {
+  return {
+    timetable: timetable,
+    enrollments: enrollments,
+    currentDay: getCurrentDay()
+  };
+}
+
+module.exports = {
+  loadSchedulerData,
+  getCurrentDay,
+  startScheduler,
+  stopScheduler,
+  triggerCheck,
+  reloadSchedulerData,
+  getSchedulerState
+};

@@ -1,0 +1,259 @@
+const { getTimetableModel } = require('../models/Timetable');
+const { getStudentModel } = require('../models/Student');
+const { getEnrollmentModel } = require('../models/Enrollment');
+
+/**
+ * Save timetable entries to database
+ */
+async function saveTimetableEntries(timetableData) {
+  try {
+    const Timetable = getTimetableModel();
+    const results = {
+      saved: 0,
+      errors: 0,
+      errorsList: []
+    };
+
+    for (const entry of timetableData) {
+      try {
+        // Check if entry already exists (same day, time, course)
+        const existing = await Timetable.findOne({
+          day: entry.day,
+          'time.start.hour': entry.time.start.hour,
+          'time.start.minute': entry.time.start.minute,
+          courseCode: entry.courseCode.toUpperCase()
+        });
+
+        if (existing) {
+          // Update existing entry
+          await Timetable.findByIdAndUpdate(existing._id, {
+            ...entry,
+            courseCode: entry.courseCode.toUpperCase(),
+            updatedAt: new Date()
+          });
+        } else {
+          // Create new entry
+          await Timetable.create({
+            ...entry,
+            courseCode: entry.courseCode.toUpperCase()
+          });
+        }
+        results.saved++;
+      } catch (error) {
+        results.errors++;
+        results.errorsList.push({
+          entry,
+          error: error.message
+        });
+      }
+    }
+
+    return results;
+  } catch (error) {
+    throw new Error(`Error saving timetable: ${error.message}`);
+  }
+}
+
+/**
+ * Get timetable entries from database
+ */
+async function getTimetableEntries(filters = {}) {
+  try {
+    const Timetable = getTimetableModel();
+    const query = {};
+
+    if (filters.day) query.day = filters.day;
+    if (filters.courseCode) query.courseCode = filters.courseCode.toUpperCase();
+    if (filters.semester) query.semester = filters.semester;
+
+    const entries = await Timetable.find(query).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+    return entries;
+  } catch (error) {
+    throw new Error(`Error fetching timetable: ${error.message}`);
+  }
+}
+
+/**
+ * Save or update student in database
+ */
+async function saveOrUpdateStudent(studentData) {
+  try {
+    const Student = getStudentModel();
+    
+    // Check if student exists by email
+    let student = await Student.findOne({ email: studentData.email.toLowerCase() });
+
+    if (student) {
+      // Update existing student
+      student.name = studentData.name || student.name;
+      student.studentId = studentData.studentId || student.studentId;
+      student.phone = studentData.phone || student.phone;
+      student.isActive = studentData.isActive !== undefined ? studentData.isActive : student.isActive;
+      await student.save();
+    } else {
+      // Create new student
+      student = await Student.create({
+        ...studentData,
+        email: studentData.email.toLowerCase()
+      });
+    }
+
+    return student;
+  } catch (error) {
+    throw new Error(`Error saving student: ${error.message}`);
+  }
+}
+
+/**
+ * Save student enrollments
+ */
+async function saveEnrollments(enrollmentsData) {
+  try {
+    const Enrollment = getEnrollmentModel();
+    const Student = getStudentModel();
+    const results = {
+      saved: 0,
+      errors: 0,
+      errorsList: []
+    };
+
+    for (const enrollment of enrollmentsData) {
+      try {
+        // Find or create student
+        let student = await Student.findOne({ email: enrollment.email.toLowerCase() });
+        
+        if (!student) {
+          student = await Student.create({
+            name: enrollment.name,
+            email: enrollment.email.toLowerCase(),
+            studentId: enrollment.studentId || null
+          });
+        }
+
+        // Check if enrollment already exists
+        const existing = await Enrollment.findOne({
+          student: student._id,
+          courseCode: enrollment.courseCode.toUpperCase(),
+          semester: enrollment.semester || 'SPRING-2026'
+        });
+
+        if (!existing) {
+          await Enrollment.create({
+            student: student._id,
+            courseCode: enrollment.courseCode.toUpperCase(),
+            semester: enrollment.semester || 'SPRING-2026'
+          });
+          results.saved++;
+        }
+      } catch (error) {
+        results.errors++;
+        results.errorsList.push({
+          enrollment,
+          error: error.message
+        });
+      }
+    }
+
+    return results;
+  } catch (error) {
+    throw new Error(`Error saving enrollments: ${error.message}`);
+  }
+}
+
+/**
+ * Get student timetable (classes for enrolled courses)
+ */
+async function getStudentTimetable(studentEmail) {
+  try {
+    const Student = getStudentModel();
+    const Enrollment = getEnrollmentModel();
+    const Timetable = getTimetableModel();
+
+    // Find student
+    const student = await Student.findOne({ email: studentEmail.toLowerCase() });
+    if (!student) {
+      throw new Error('Student not found');
+    }
+
+    // Get enrollments
+    const enrollments = await Enrollment.find({
+      student: student._id,
+      isActive: true
+    });
+
+    if (enrollments.length === 0) {
+      return {
+        student: {
+          name: student.name,
+          email: student.email,
+          studentId: student.studentId
+        },
+        timetable: []
+      };
+    }
+
+    // Get course codes
+    const courseCodes = enrollments.map(e => e.courseCode);
+
+    // Get timetable entries for enrolled courses
+    const timetableEntries = await Timetable.find({
+      courseCode: { $in: courseCodes }
+    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+
+    return {
+      student: {
+        name: student.name,
+        email: student.email,
+        studentId: student.studentId
+      },
+      timetable: timetableEntries,
+      enrolledCourses: courseCodes
+    };
+  } catch (error) {
+    throw new Error(`Error fetching student timetable: ${error.message}`);
+  }
+}
+
+/**
+ * Get all students
+ */
+async function getAllStudents(filters = {}) {
+  try {
+    const Student = getStudentModel();
+    const query = {};
+
+    if (filters.isActive !== undefined) query.isActive = filters.isActive;
+
+    const students = await Student.find(query).sort({ name: 1 });
+    return students;
+  } catch (error) {
+    throw new Error(`Error fetching students: ${error.message}`);
+  }
+}
+
+/**
+ * Get enrollments for a course
+ */
+async function getCourseEnrollments(courseCode) {
+  try {
+    const Enrollment = getEnrollmentModel();
+    const enrollments = await Enrollment.find({
+      courseCode: courseCode.toUpperCase(),
+      isActive: true
+    }).populate('student', 'name email studentId');
+
+    return enrollments;
+  } catch (error) {
+    throw new Error(`Error fetching enrollments: ${error.message}`);
+  }
+}
+
+module.exports = {
+  saveTimetableEntries,
+  getTimetableEntries,
+  saveOrUpdateStudent,
+  saveEnrollments,
+  getStudentTimetable,
+  getAllStudents,
+  getCourseEnrollments
+};

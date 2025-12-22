@@ -1,49 +1,67 @@
 const ExcelJS = require('exceljs');
 const path = require('path');
 
-class ExcelParser {
-  constructor(filePath) {
-    this.filePath = filePath;
-    this.workbook = null;
-  }
+// Module-level state for workbook
+let workbook = null;
+let currentFilePath = null;
 
-  /**
-   * Load the Excel workbook
-   */
-  async loadWorkbook() {
+/**
+ * Load the Excel workbook
+ */
+async function loadWorkbook(filePath) {
+  try {
+    const fs = require('fs');
+    
+    // Check if file exists
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Excel file not found: ${filePath}`);
+    }
+
+    // Check if file is readable
     try {
-      this.workbook = new ExcelJS.Workbook();
-      await this.workbook.xlsx.readFile(this.filePath);
-      console.log('Excel file loaded successfully');
-      return true;
-    } catch (error) {
-      console.error('Error loading Excel file:', error.message);
+      fs.accessSync(filePath, fs.constants.R_OK);
+    } catch (accessError) {
+      throw new Error(`Cannot read Excel file: ${filePath}. Check file permissions.`);
+    }
+
+    workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(filePath);
+    currentFilePath = filePath;
+    console.log('   ✓ Excel file loaded successfully');
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new Error(`Excel file not found: ${filePath}`);
+    } else if (error.message.includes('not found')) {
       throw error;
+    } else {
+      throw new Error(`Error loading Excel file: ${error.message}`);
     }
   }
+}
 
-  /**
-   * Get all sheet names
-   */
-  getSheetNames() {
-    if (!this.workbook) {
-      throw new Error('Workbook not loaded. Call loadWorkbook() first.');
-    }
-    return this.workbook.worksheets.map(sheet => sheet.name);
+/**
+ * Get all sheet names
+ */
+function getSheetNames() {
+  if (!workbook) {
+    throw new Error('Workbook not loaded. Call loadWorkbook() first.');
+  }
+  return workbook.worksheets.map(sheet => sheet.name);
+}
+
+/**
+ * Parse timetable data from a sheet
+ * Assumes timetable format with columns: Day, Time, Course Code, Course Name, Room, etc.
+ */
+async function parseTimetable(sheetName = null) {
+  if (!workbook) {
+    throw new Error('Workbook not loaded. Call loadWorkbook() first.');
   }
 
-  /**
-   * Parse timetable data from a sheet
-   * Assumes timetable format with columns: Day, Time, Course Code, Course Name, Room, etc.
-   */
-  async parseTimetable(sheetName = null) {
-    if (!this.workbook) {
-      await this.loadWorkbook();
-    }
-
-    const sheet = sheetName 
-      ? this.workbook.getWorksheet(sheetName)
-      : this.workbook.worksheets[0]; // Default to first sheet
+  const sheet = sheetName 
+    ? workbook.getWorksheet(sheetName)
+    : workbook.worksheets[0]; // Default to first sheet
 
     if (!sheet) {
       throw new Error(`Sheet "${sheetName || 'first sheet'}" not found`);
@@ -85,12 +103,12 @@ class ExcelParser {
     }
 
     // Find column indices for important fields
-    const dayIndex = this.findColumnIndex(headers, ['day', 'days', 'weekday']);
-    const timeIndex = this.findColumnIndex(headers, ['time', 'time slot', 'schedule']);
-    const courseCodeIndex = this.findColumnIndex(headers, ['course code', 'code', 'course id']);
-    const courseNameIndex = this.findColumnIndex(headers, ['course name', 'course', 'subject']);
-    const roomIndex = this.findColumnIndex(headers, ['room', 'classroom', 'venue']);
-    const instructorIndex = this.findColumnIndex(headers, ['instructor', 'teacher', 'faculty']);
+    const dayIndex = findColumnIndex(headers, ['day', 'days', 'weekday']);
+    const timeIndex = findColumnIndex(headers, ['time', 'time slot', 'schedule']);
+    const courseCodeIndex = findColumnIndex(headers, ['course code', 'code', 'course id']);
+    const courseNameIndex = findColumnIndex(headers, ['course name', 'course', 'subject']);
+    const roomIndex = findColumnIndex(headers, ['room', 'classroom', 'venue']);
+    const instructorIndex = findColumnIndex(headers, ['instructor', 'teacher', 'faculty']);
 
     // Parse data rows
     for (let i = headerRowIndex + 1; i < rows.length; i++) {
@@ -101,8 +119,8 @@ class ExcelParser {
         continue;
       }
 
-      const day = dayIndex >= 0 ? this.parseDay(row[dayIndex]) : null;
-      const time = timeIndex >= 0 ? this.parseTime(row[timeIndex]) : null;
+      const day = dayIndex >= 0 ? parseDay(row[dayIndex]) : null;
+      const time = timeIndex >= 0 ? parseTime(row[timeIndex]) : null;
       const courseCode = courseCodeIndex >= 0 ? String(row[courseCodeIndex] || '').trim() : '';
       const courseName = courseNameIndex >= 0 ? String(row[courseNameIndex] || '').trim() : '';
       const room = roomIndex >= 0 ? String(row[roomIndex] || '').trim() : '';
@@ -122,22 +140,22 @@ class ExcelParser {
       }
     }
 
-    console.log(`Parsed ${timetable.length} timetable entries from sheet "${sheet.name}"`);
-    return timetable;
+  console.log(`Parsed ${timetable.length} timetable entries from sheet "${sheet.name}"`);
+  return timetable;
+}
+
+/**
+ * Parse student enrollment data
+ * Assumes format with: Student ID, Name, Email, Course Code, etc.
+ */
+async function parseStudentEnrollments(sheetName = null) {
+  if (!workbook) {
+    throw new Error('Workbook not loaded. Call loadWorkbook() first.');
   }
 
-  /**
-   * Parse student enrollment data
-   * Assumes format with: Student ID, Name, Email, Course Code, etc.
-   */
-  async parseStudentEnrollments(sheetName = null) {
-    if (!this.workbook) {
-      await this.loadWorkbook();
-    }
-
-    // Try to find student sheet (common names)
-    let sheet = null;
-    const sheetNames = this.getSheetNames();
+  // Try to find student sheet (common names)
+  let sheet = null;
+  const sheetNames = getSheetNames();
     
     const studentSheetNames = sheetNames.filter(name => 
       name.toLowerCase().includes('student') || 
@@ -145,14 +163,14 @@ class ExcelParser {
       name.toLowerCase().includes('register')
     );
 
-    if (sheetName) {
-      sheet = this.workbook.getWorksheet(sheetName);
-    } else if (studentSheetNames.length > 0) {
-      sheet = this.workbook.getWorksheet(studentSheetNames[0]);
-    } else {
-      // Try second sheet or last sheet
-      sheet = this.workbook.worksheets[1] || this.workbook.worksheets[this.workbook.worksheets.length - 1];
-    }
+  if (sheetName) {
+    sheet = workbook.getWorksheet(sheetName);
+  } else if (studentSheetNames.length > 0) {
+    sheet = workbook.getWorksheet(studentSheetNames[0]);
+  } else {
+    // Try second sheet or last sheet
+    sheet = workbook.worksheets[1] || workbook.worksheets[workbook.worksheets.length - 1];
+  }
 
     if (!sheet) {
       console.warn('No student enrollment sheet found. Returning empty array.');
@@ -190,11 +208,11 @@ class ExcelParser {
       headers = rows[0].data.map(h => h ? String(h).trim() : '');
     }
 
-    // Find column indices
-    const studentIdIndex = this.findColumnIndex(headers, ['student id', 'id', 'student number']);
-    const nameIndex = this.findColumnIndex(headers, ['name', 'student name', 'full name']);
-    const emailIndex = this.findColumnIndex(headers, ['email', 'email address', 'e-mail']);
-    const courseCodeIndex = this.findColumnIndex(headers, ['course code', 'code', 'course id', 'subject code']);
+  // Find column indices
+  const studentIdIndex = findColumnIndex(headers, ['student id', 'id', 'student number']);
+  const nameIndex = findColumnIndex(headers, ['name', 'student name', 'full name']);
+  const emailIndex = findColumnIndex(headers, ['email', 'email address', 'e-mail']);
+  const courseCodeIndex = findColumnIndex(headers, ['course code', 'code', 'course id', 'subject code']);
 
     // Parse data rows
     for (let i = headerRowIndex + 1; i < rows.length; i++) {
@@ -223,27 +241,27 @@ class ExcelParser {
       }
     }
 
-    console.log(`Parsed ${enrollments.length} student enrollments from sheet "${sheet.name}"`);
-    return enrollments;
-  }
+  console.log(`Parsed ${enrollments.length} student enrollments from sheet "${sheet.name}"`);
+  return enrollments;
+}
 
-  /**
-   * Helper: Find column index by searching for keywords
-   */
-  findColumnIndex(headers, keywords) {
-    for (let i = 0; i < headers.length; i++) {
-      const header = headers[i].toLowerCase();
-      if (keywords.some(keyword => header.includes(keyword.toLowerCase()))) {
-        return i;
-      }
+/**
+ * Helper: Find column index by searching for keywords
+ */
+function findColumnIndex(headers, keywords) {
+  for (let i = 0; i < headers.length; i++) {
+    const header = headers[i].toLowerCase();
+    if (keywords.some(keyword => header.includes(keyword.toLowerCase()))) {
+      return i;
     }
-    return -1;
   }
+  return -1;
+}
 
-  /**
-   * Parse day from cell value
-   */
-  parseDay(value) {
+/**
+ * Parse day from cell value
+ */
+function parseDay(value) {
     if (!value) return null;
     
     const dayStr = String(value).toLowerCase().trim();
@@ -269,14 +287,14 @@ class ExcelParser {
       return num;
     }
 
-    return null;
-  }
+  return null;
+}
 
-  /**
-   * Parse time from cell value
-   * Supports formats: "09:00-10:30", "9:00 AM", "09:00", etc.
-   */
-  parseTime(value) {
+/**
+ * Parse time from cell value
+ * Supports formats: "09:00-10:30", "9:00 AM", "09:00", etc.
+ */
+function parseTime(value) {
     if (!value) return null;
 
     const timeStr = String(value).trim();
@@ -315,8 +333,12 @@ class ExcelParser {
       };
     }
 
-    return null;
-  }
+  return null;
 }
 
-module.exports = ExcelParser;
+module.exports = {
+  loadWorkbook,
+  getSheetNames,
+  parseTimetable,
+  parseStudentEnrollments
+};

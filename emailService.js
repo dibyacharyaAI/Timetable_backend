@@ -1,105 +1,111 @@
 const nodemailer = require('nodemailer');
 const config = require('./config');
 
-class EmailService {
-  constructor() {
-    this.transporter = null;
-    this.initialized = false;
-  }
+// Module-level state for email service
+let transporter = null;
+let initialized = false;
 
-  /**
-   * Initialize email transporter
-   */
-  async initialize() {
-    try {
-      // Validate email configuration
-      if (!config.email.auth.user || !config.email.auth.pass) {
-        throw new Error('Email credentials not configured. Please set EMAIL_USER and EMAIL_PASSWORD in .env file');
-      }
-
-      this.transporter = nodemailer.createTransport({
-        service: config.email.service,
-        host: config.email.host,
-        port: config.email.port,
-        secure: config.email.secure,
-        auth: config.email.auth
-      });
-
-      // Verify connection
-      await this.transporter.verify();
-      console.log('Email service initialized successfully');
-      this.initialized = true;
-      return true;
-    } catch (error) {
-      console.error('Error initializing email service:', error.message);
-      throw error;
-    }
-  }
-
-  /**
-   * Send class reminder notification
-   */
-  async sendClassReminder(student, classInfo) {
-    if (!this.initialized) {
-      await this.initialize();
+/**
+ * Initialize email transporter
+ */
+async function initializeEmailService() {
+  try {
+    // Validate email configuration
+    if (!config.email.auth.user || !config.email.auth.pass) {
+      throw new Error('Email credentials not configured. Please set EMAIL_USER and EMAIL_PASSWORD in .env file');
     }
 
-    const { name, email } = student;
-    const { courseCode, courseName, time, room, day, instructor } = classInfo;
+    transporter = nodemailer.createTransport({
+      service: config.email.service,
+      host: config.email.host,
+      port: config.email.port,
+      secure: config.email.secure,
+      auth: config.email.auth
+    });
 
-    const dayNames = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-    const dayName = dayNames[day] || `Day ${day}`;
-    
-    const timeStr = time.start 
-      ? `${String(time.start.hour).padStart(2, '0')}:${String(time.start.minute).padStart(2, '0')}`
-      : 'N/A';
+    // Verify connection
+    await transporter.verify();
+    console.log('Email service initialized successfully');
+    initialized = true;
+    return true;
+  } catch (error) {
+    console.error('Error initializing email service:', error.message);
+    throw error;
+  }
+}
 
-    const subject = `Class Reminder: ${courseCode || courseName} - Starting in 30 minutes`;
-    
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <style>
-          body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
-          .container { max-width: 600px; margin: 0 auto; padding: 20px; }
-          .header { background-color: #4CAF50; color: white; padding: 20px; text-align: center; border-radius: 5px 5px 0 0; }
-          .content { background-color: #f9f9f9; padding: 20px; border: 1px solid #ddd; }
-          .class-info { background-color: white; padding: 15px; margin: 10px 0; border-left: 4px solid #4CAF50; }
-          .footer { text-align: center; padding: 20px; color: #666; font-size: 12px; }
-          .highlight { color: #4CAF50; font-weight: bold; }
-        </style>
-      </head>
-      <body>
-        <div class="container">
-          <div class="header">
-            <h2>📚 Class Reminder</h2>
-          </div>
-          <div class="content">
-            <p>Hello <strong>${name}</strong>,</p>
-            <p>This is a reminder that you have a class starting in <span class="highlight">30 minutes</span>.</p>
-            
-            <div class="class-info">
-              <h3>Class Details:</h3>
-              <p><strong>Course:</strong> ${courseCode} - ${courseName || 'N/A'}</p>
-              <p><strong>Day:</strong> ${dayName}</p>
-              <p><strong>Time:</strong> ${timeStr}</p>
-              ${room ? `<p><strong>Room:</strong> ${room}</p>` : ''}
-              ${instructor ? `<p><strong>Instructor:</strong> ${instructor}</p>` : ''}
-            </div>
-            
-            <p>Please make sure to arrive on time!</p>
-          </div>
-          <div class="footer">
-            <p>This is an automated notification from the Timetable Notification System.</p>
-            <p>If you have any questions, please contact your academic office.</p>
-          </div>
+/**
+ * Get or create email transporter
+ */
+async function getTransporter() {
+  if (!initialized) {
+    await initializeEmailService();
+  }
+  return transporter;
+}
+
+/**
+ * Send class reminder notification
+ */
+async function sendClassReminder(student, classInfo) {
+  const emailTransporter = await getTransporter();
+
+  const { name, email } = student;
+  const { courseCode, courseName, time, room, day, instructor } = classInfo;
+
+  const dayNames = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const dayName = dayNames[day] || `Day ${day}`;
+  
+  const timeStr = time.start 
+    ? `${String(time.start.hour).padStart(2, '0')}:${String(time.start.minute).padStart(2, '0')}`
+    : 'N/A';
+
+  const subject = `Class Reminder: ${courseCode || courseName} - Starting in 30 minutes`;
+  
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <style>
+        body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
+        .container { max-width: 600px; margin: 0 auto; padding: 20px; }
+        .header { background-color: #4CAF50; color: white; padding: 20px; text-align: center; border-radius: 5px 5px 0 0; }
+        .content { background-color: #f9f9f9; padding: 20px; border: 1px solid #ddd; }
+        .class-info { background-color: white; padding: 15px; margin: 10px 0; border-left: 4px solid #4CAF50; }
+        .footer { text-align: center; padding: 20px; color: #666; font-size: 12px; }
+        .highlight { color: #4CAF50; font-weight: bold; }
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h2>📚 Class Reminder</h2>
         </div>
-      </body>
-      </html>
-    `;
+        <div class="content">
+          <p>Hello <strong>${name}</strong>,</p>
+          <p>This is a reminder that you have a class starting in <span class="highlight">30 minutes</span>.</p>
+          
+          <div class="class-info">
+            <h3>Class Details:</h3>
+            <p><strong>Course:</strong> ${courseCode} - ${courseName || 'N/A'}</p>
+            <p><strong>Day:</strong> ${dayName}</p>
+            <p><strong>Time:</strong> ${timeStr}</p>
+            ${room ? `<p><strong>Room:</strong> ${room}</p>` : ''}
+            ${instructor ? `<p><strong>Instructor:</strong> ${instructor}</p>` : ''}
+          </div>
+          
+          <p>Please make sure to arrive on time!</p>
+        </div>
+        <div class="footer">
+          <p>This is an automated notification from the Timetable Notification System.</p>
+          <p>If you have any questions, please contact your academic office.</p>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
 
-    const text = `
+  const text = `
 Class Reminder
 
 Hello ${name},
@@ -117,48 +123,51 @@ Please make sure to arrive on time!
 
 ---
 This is an automated notification from the Timetable Notification System.
-    `;
+  `;
 
-    try {
-      const info = await this.transporter.sendMail({
-        from: `"Timetable System" <${config.email.auth.user}>`,
-        to: email,
-        subject: subject,
-        text: text,
-        html: html
-      });
+  try {
+    const info = await emailTransporter.sendMail({
+      from: `"Timetable System" <${config.email.auth.user}>`,
+      to: email,
+      subject: subject,
+      text: text,
+      html: html
+    });
 
-      console.log(`Email sent successfully to ${email} (Message ID: ${info.messageId})`);
-      return { success: true, messageId: info.messageId };
-    } catch (error) {
-      console.error(`Error sending email to ${email}:`, error.message);
-      return { success: false, error: error.message };
-    }
-  }
-
-  /**
-   * Send bulk notifications
-   */
-  async sendBulkNotifications(notifications) {
-    const results = [];
-    
-    for (const notification of notifications) {
-      const result = await this.sendClassReminder(notification.student, notification.classInfo);
-      results.push({
-        student: notification.student.email,
-        ...result
-      });
-      
-      // Add small delay to avoid overwhelming email server
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-
-    const successCount = results.filter(r => r.success).length;
-    const failCount = results.length - successCount;
-    
-    console.log(`Bulk notification complete: ${successCount} sent, ${failCount} failed`);
-    return results;
+    console.log(`Email sent successfully to ${email} (Message ID: ${info.messageId})`);
+    return { success: true, messageId: info.messageId };
+  } catch (error) {
+    console.error(`Error sending email to ${email}:`, error.message);
+    return { success: false, error: error.message };
   }
 }
 
-module.exports = EmailService;
+/**
+ * Send bulk notifications
+ */
+async function sendBulkNotifications(notifications) {
+  const results = [];
+  
+  for (const notification of notifications) {
+    const result = await sendClassReminder(notification.student, notification.classInfo);
+    results.push({
+      student: notification.student.email,
+      ...result
+    });
+    
+    // Add small delay to avoid overwhelming email server
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+
+  const successCount = results.filter(r => r.success).length;
+  const failCount = results.length - successCount;
+  
+  console.log(`Bulk notification complete: ${successCount} sent, ${failCount} failed`);
+  return results;
+}
+
+module.exports = {
+  initializeEmailService,
+  sendClassReminder,
+  sendBulkNotifications
+};
