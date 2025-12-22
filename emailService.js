@@ -1,31 +1,30 @@
-const nodemailer = require('nodemailer');
+const sgMail = require('@sendgrid/mail');
 const config = require('./config');
 
 // Module-level state for email service
-let transporter = null;
 let initialized = false;
+let fromEmail = null;
 
 /**
- * Initialize email transporter
+ * Initialize email service (SendGrid)
  */
 async function initializeEmailService() {
   try {
-    // Validate email configuration
-    if (!config.email.auth.user || !config.email.auth.pass) {
-      throw new Error('Email credentials not configured. Please set EMAIL_USER and EMAIL_PASSWORD in .env file');
+    const apiKey = process.env.SENDGRID_API_KEY;
+    const fromEnv = process.env.SENDGRID_FROM_EMAIL || process.env.EMAIL_USER;
+
+    if (!apiKey) {
+      throw new Error('SENDGRID_API_KEY not configured. Please set it in your .env file');
     }
 
-    transporter = nodemailer.createTransport({
-      service: config.email.service,
-      host: config.email.host,
-      port: config.email.port,
-      secure: config.email.secure,
-      auth: config.email.auth
-    });
+    if (!fromEnv) {
+      throw new Error('SENDGRID_FROM_EMAIL (or EMAIL_USER) not configured. Please set a sender email in your .env file');
+    }
 
-    // Verify connection
-    await transporter.verify();
-    console.log('Email service initialized successfully');
+    sgMail.setApiKey(apiKey);
+    fromEmail = fromEnv;
+
+    console.log('Email service (SendGrid) initialized successfully');
     initialized = true;
     return true;
   } catch (error) {
@@ -35,20 +34,19 @@ async function initializeEmailService() {
 }
 
 /**
- * Get or create email transporter
+ * Ensure email service is initialized
  */
-async function getTransporter() {
+async function ensureInitialized() {
   if (!initialized) {
     await initializeEmailService();
   }
-  return transporter;
 }
 
 /**
  * Send class reminder notification
  */
 async function sendClassReminder(student, classInfo) {
-  const emailTransporter = await getTransporter();
+  await ensureInitialized();
 
   const { name, email } = student;
   const { courseCode, courseName, time, room, day, instructor } = classInfo;
@@ -126,19 +124,27 @@ This is an automated notification from the Timetable Notification System.
   `;
 
   try {
-    const info = await emailTransporter.sendMail({
-      from: `"Timetable System" <${config.email.auth.user}>`,
+    const msg = {
       to: email,
-      subject: subject,
-      text: text,
-      html: html
-    });
+      from: {
+        email: fromEmail,
+        name: 'Timetable System'
+      },
+      subject,
+      text,
+      html
+    };
 
-    console.log(`Email sent successfully to ${email} (Message ID: ${info.messageId})`);
-    return { success: true, messageId: info.messageId };
+    const [response] = await sgMail.send(msg);
+
+    console.log(`Email sent successfully to ${email} (Status: ${response.statusCode})`);
+    return { success: true, messageId: response.headers['x-message-id'] || null };
   } catch (error) {
-    console.error(`Error sending email to ${email}:`, error.message);
-    return { success: false, error: error.message };
+    const msg = error.response && error.response.body && error.response.body.errors
+      ? JSON.stringify(error.response.body.errors)
+      : error.message;
+    console.error(`Error sending email to ${email}:`, msg);
+    return { success: false, error: msg };
   }
 }
 
