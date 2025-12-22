@@ -3,7 +3,8 @@ const router = express.Router();
 const { authenticateToken, requireAdmin, optionalAuth } = require('../../middleware/auth');
 const { 
   saveEnrollments, 
-  getStudentTimetable, 
+  getStudentTimetable,
+  getTeacherTimetable,
   getAllStudents,
   getCourseEnrollments 
 } = require('../../services/mongoDataService');
@@ -59,16 +60,24 @@ router.post('/upload', authenticateToken, requireAdmin, async (req, res) => {
 
 /**
  * Get student's timetable (classes for enrolled courses)
- * GET /api/students/timetable?email=student@example.com
+ * GET /api/students/timetable
+ * Requires: Authentication (student or teacher)
+ * OR
+ * GET /api/students/timetable?email=student@example.com (public, for testing)
  */
-router.get('/timetable', async (req, res) => {
+router.get('/timetable', optionalAuth, async (req, res) => {
   try {
-    const email = req.query.email;
+    let email = req.query.email;
+
+    // If authenticated, use logged-in user's email
+    if (req.user && req.user.email) {
+      email = req.user.email;
+    }
 
     if (!email) {
       return res.status(400).json({
         success: false,
-        message: 'Email parameter is required. Use ?email=student@example.com'
+        message: 'Email parameter is required or you must be logged in. Use ?email=student@example.com or login first'
       });
     }
 
@@ -82,6 +91,44 @@ router.get('/timetable', async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Error fetching student timetable',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Get teacher's timetable (classes they teach)
+ * GET /api/teachers/timetable
+ * Requires: Authentication (teacher)
+ * OR
+ * GET /api/teachers/timetable?email=teacher@example.com (public, for testing)
+ */
+router.get('/teachers/timetable', optionalAuth, async (req, res) => {
+  try {
+    let email = req.query.email;
+
+    // If authenticated, use logged-in user's email
+    if (req.user && req.user.email) {
+      email = req.user.email;
+    }
+
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email parameter is required or you must be logged in. Use ?email=teacher@example.com or login first'
+      });
+    }
+
+    const timetable = await getTeacherTimetable(email);
+
+    res.json({
+      success: true,
+      data: timetable
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching teacher timetable',
       error: error.message
     });
   }

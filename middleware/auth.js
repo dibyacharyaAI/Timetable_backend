@@ -1,8 +1,9 @@
 const jwt = require('jsonwebtoken');
 const { getUserModel } = require('../models/User');
+const { getStudentModel } = require('../models/Student');
 
 /**
- * Verify JWT token and authenticate user
+ * Verify JWT token and authenticate user (admin, student, or teacher)
  */
 async function authenticateToken(req, res, next) {
   try {
@@ -21,11 +22,27 @@ async function authenticateToken(req, res, next) {
     try {
       const decoded = jwt.verify(token, jwtSecret);
       
-      // Get user from database
+      // Try to find in User model (admin) first
       const User = getUserModel();
-      const user = await User.findById(decoded.userId).select('-password');
+      let user = await User.findById(decoded.userId).select('-password');
       
-      if (!user || !user.isActive) {
+      // If not found in User, try Student model (student/teacher)
+      if (!user) {
+        const Student = getStudentModel();
+        const student = await Student.findById(decoded.userId).select('-password');
+        if (student && student.isActive) {
+          // Convert student to user-like object for consistency
+          user = {
+            _id: student._id,
+            email: student.email,
+            name: student.name,
+            role: student.role,
+            studentId: student.studentId
+          };
+        }
+      }
+      
+      if (!user || (user.isActive === false)) {
         return res.status(401).json({
           success: false,
           message: 'Invalid or inactive user'
@@ -75,9 +92,27 @@ async function optionalAuth(req, res, next) {
       const jwtSecret = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
       try {
         const decoded = jwt.verify(token, jwtSecret);
+        
+        // Try User model first (admin)
         const User = getUserModel();
-        const user = await User.findById(decoded.userId).select('-password');
-        if (user && user.isActive) {
+        let user = await User.findById(decoded.userId).select('-password');
+        
+        // If not found, try Student model (student/teacher)
+        if (!user) {
+          const Student = getStudentModel();
+          const student = await Student.findById(decoded.userId).select('-password');
+          if (student && student.isActive) {
+            user = {
+              _id: student._id,
+              email: student.email,
+              name: student.name,
+              role: student.role,
+              studentId: student.studentId
+            };
+          }
+        }
+        
+        if (user && (user.isActive !== false)) {
           req.user = user;
         }
       } catch (error) {

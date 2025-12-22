@@ -1,7 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const { getUserModel } = require('../../models/User');
+const { getStudentModel } = require('../../models/Student');
 const { generateToken } = require('../../utils/jwt');
+const { authenticateToken } = require('../../middleware/auth');
 
 /**
  * Admin Login
@@ -52,6 +54,71 @@ router.post('/login', async (req, res) => {
         username: user.username,
         email: user.email,
         role: user.role
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Login failed',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Student/Teacher Login
+ * POST /api/auth/student-login
+ */
+router.post('/student-login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email and password are required'
+      });
+    }
+
+    const Student = getStudentModel();
+    const student = await Student.findOne({ 
+      email: email.toLowerCase() 
+    });
+
+    if (!student || !student.isActive) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid credentials'
+      });
+    }
+
+    if (!student.password) {
+      return res.status(401).json({
+        success: false,
+        message: 'Password not set. Please contact administrator to set your password.'
+      });
+    }
+
+    const isPasswordValid = await student.comparePassword(password);
+    if (!isPasswordValid) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid credentials'
+      });
+    }
+
+    const token = generateToken(student._id, student.email, student.role);
+
+    res.json({
+      success: true,
+      message: 'Login successful',
+      token,
+      user: {
+        id: student._id,
+        name: student.name,
+        email: student.email,
+        studentId: student.studentId,
+        role: student.role
       }
     });
   } catch (error) {
@@ -126,6 +193,78 @@ router.post('/register', async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Registration failed',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Change password (admin, student, or teacher)
+ * POST /api/auth/change-password
+ * Requires: Authorization: Bearer <token>
+ * Body: { currentPassword, newPassword }
+ */
+router.post('/change-password', authenticateToken, async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Current password and new password are required'
+      });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be at least 6 characters'
+      });
+    }
+
+    const userId = req.user && req.user._id;
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'User not found in request context'
+      });
+    }
+
+    const User = getUserModel();
+    let account = await User.findById(userId);
+
+    // If not an admin user, try student/teacher
+    if (!account) {
+      const Student = getStudentModel();
+      account = await Student.findById(userId);
+    }
+
+    if (!account || account.isActive === false) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid or inactive user'
+      });
+    }
+
+    const isPasswordValid = await account.comparePassword(currentPassword);
+    if (!isPasswordValid) {
+      return res.status(401).json({
+        success: false,
+        message: 'Current password is incorrect'
+      });
+    }
+
+    account.password = newPassword;
+    await account.save();
+
+    return res.json({
+      success: true,
+      message: 'Password updated successfully'
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: 'Error updating password',
       error: error.message
     });
   }

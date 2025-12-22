@@ -124,17 +124,30 @@ async function saveEnrollments(enrollmentsData) {
       try {
         // Find or create student
         let student = await Student.findOne({ email: enrollment.email.toLowerCase() });
-        
+
         if (!student) {
+          const role = enrollment.role || 'student';
+          const defaultPassword = role === 'teacher' ? 'teacher123' : 'student123';
+
           student = await Student.create({
             name: enrollment.name,
             email: enrollment.email.toLowerCase(),
             studentId: enrollment.studentId || null,
-            role: enrollment.role || 'student'
+            role,
+            // Default password based on role; can be changed later by user
+            password: defaultPassword
           });
         } else if (enrollment.role && student.role !== enrollment.role) {
           // Optionally update role if provided
           student.role = enrollment.role;
+          await student.save();
+        }
+
+        // If student exists but has no password yet, assign default based on role
+        if (!student.password) {
+          const role = student.role || enrollment.role || 'student';
+          const defaultPassword = role === 'teacher' ? 'teacher123' : 'student123';
+          student.password = defaultPassword;
           await student.save();
         }
 
@@ -191,10 +204,11 @@ async function getStudentTimetable(studentEmail) {
 
     if (enrollments.length === 0) {
       return {
-        student: {
+        user: {
           name: student.name,
           email: student.email,
-          studentId: student.studentId
+          studentId: student.studentId,
+          role: student.role
         },
         timetable: []
       };
@@ -209,16 +223,74 @@ async function getStudentTimetable(studentEmail) {
     }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
 
     return {
-      student: {
+      user: {
         name: student.name,
         email: student.email,
-        studentId: student.studentId
+        studentId: student.studentId,
+        role: student.role
       },
       timetable: timetableEntries,
       enrolledCourses: courseCodes
     };
   } catch (error) {
     throw new Error(`Error fetching student timetable: ${error.message}`);
+  }
+}
+
+/**
+ * Get teacher timetable (classes they teach)
+ */
+async function getTeacherTimetable(teacherEmail) {
+  try {
+    const Student = getStudentModel();
+    const Enrollment = getEnrollmentModel();
+    const Timetable = getTimetableModel();
+
+    // Find teacher
+    const teacher = await Student.findOne({ 
+      email: teacherEmail.toLowerCase(),
+      role: 'teacher'
+    });
+    if (!teacher) {
+      throw new Error('Teacher not found');
+    }
+
+    // Get enrollments (courses teacher is assigned to)
+    const enrollments = await Enrollment.find({
+      student: teacher._id,
+      isActive: true
+    });
+
+    if (enrollments.length === 0) {
+      return {
+        teacher: {
+          name: teacher.name,
+          email: teacher.email,
+          studentId: teacher.studentId
+        },
+        timetable: []
+      };
+    }
+
+    // Get course codes
+    const courseCodes = enrollments.map(e => e.courseCode);
+
+    // Get timetable entries for courses teacher teaches
+    const timetableEntries = await Timetable.find({
+      courseCode: { $in: courseCodes }
+    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+
+    return {
+      teacher: {
+        name: teacher.name,
+        email: teacher.email,
+        studentId: teacher.studentId
+      },
+      timetable: timetableEntries,
+      teachingCourses: courseCodes
+    };
+  } catch (error) {
+    throw new Error(`Error fetching teacher timetable: ${error.message}`);
   }
 }
 
@@ -262,6 +334,7 @@ module.exports = {
   saveOrUpdateStudent,
   saveEnrollments,
   getStudentTimetable,
+  getTeacherTimetable,
   getAllStudents,
   getCourseEnrollments
 };

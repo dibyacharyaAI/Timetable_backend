@@ -1,8 +1,9 @@
 const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
 
 /**
- * Student Schema
- * Stores student information
+ * Student/Teacher Schema
+ * Stores student and teacher information
  */
 const studentSchema = new mongoose.Schema({
   studentId: {
@@ -24,6 +25,11 @@ const studentSchema = new mongoose.Schema({
     trim: true,
     index: true,
     match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email address']
+  },
+  password: {
+    type: String,
+    trim: true,
+    minlength: 6
   },
   role: {
     type: String,
@@ -50,6 +56,27 @@ const studentSchema = new mongoose.Schema({
 }, {
   timestamps: true
 });
+
+// Hash password before saving (only if password is provided)
+studentSchema.pre('save', async function(next) {
+  if (!this.isModified('password') || !this.password) return next();
+  
+  try {
+    const salt = await bcrypt.genSalt(10);
+    this.password = await bcrypt.hash(this.password, salt);
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Compare password method
+studentSchema.methods.comparePassword = async function(candidatePassword) {
+  if (!this.password) {
+    return false; // No password set
+  }
+  return bcrypt.compare(candidatePassword, this.password);
+};
 
 /**
  * Get student model
