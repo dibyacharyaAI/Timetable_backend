@@ -1,7 +1,7 @@
 {
   "name": "timetable-notification-system",
   "version": "1.0.0",
-  "description": "Notification system for timetable - sends alerts 30 minutes before classes",
+  "description": "Timetable notification system backend API",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
@@ -26,7 +26,6 @@
   "dependencies": {
     "exceljs": "^4.4.0",
     "node-cron": "^3.0.3",
-    "nodemailer": "^6.9.8",
     "dotenv": "^16.3.1",
     "express": "^4.18.2",
     "mongoose": "^8.0.3",

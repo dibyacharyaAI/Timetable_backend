@@ -16,33 +16,13 @@ const notificationsRoutes = require('./routes/notifications');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// CORS Configuration
 const corsOptions = {
   origin: function (origin, callback) {
-    // Allow requests with no origin (like mobile apps, Postman, or same-origin)
     if (!origin) return callback(null, true);
-    
-    // List of allowed origins
-    const allowedOrigins = [
-      'http://localhost:8080',
-      'http://localhost:3000',
-      'http://localhost:5000',
-      'http://127.0.0.1:8080',
-      'http://127.0.0.1:3000',
-      'http://127.0.0.1:5000'
-    ];
-    
-    // Allow any localhost origin for development
     if (origin.includes('localhost') || origin.includes('127.0.0.1')) {
       return callback(null, true);
     }
-    
-    // Check if origin is in allowed list
-    if (allowedOrigins.indexOf(origin) !== -1) {
-      callback(null, true);
-    } else {
-      callback(null, true); // Allow all for development - restrict in production
-    }
+    callback(null, true);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
@@ -50,21 +30,16 @@ const corsOptions = {
   exposedHeaders: ['Authorization']
 };
 
-// Middleware
 app.use(cors(corsOptions));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
-// Handle preflight requests
 app.options('*', cors(corsOptions));
 
-// Create uploads directory if it doesn't exist
 const uploadsDir = path.join(__dirname, '../uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
-// Configure multer for file uploads
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, uploadsDir);
@@ -77,21 +52,18 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage: storage,
-  limits: {
-    fileSize: 10 * 1024 * 1024 // 10MB limit
-  },
+  limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const allowedTypes = ['.xlsx', '.xls', '.csv'];
     const ext = path.extname(file.originalname).toLowerCase();
     if (allowedTypes.includes(ext)) {
       cb(null, true);
     } else {
-      cb(new Error('Invalid file type. Only Excel files (.xlsx, .xls) are allowed.'));
+      cb(new Error('Invalid file type. Only Excel files (.xlsx, .xls, .csv) are allowed.'));
     }
   }
 });
 
-// Health check endpoint
 app.get('/health', (req, res) => {
   res.json({
     success: true,
@@ -100,13 +72,11 @@ app.get('/health', (req, res) => {
   });
 });
 
-// API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/timetable', upload.single('file'), timetableRoutes);
 app.use('/api/students', upload.single('file'), studentsRoutes);
 app.use('/api/notifications', notificationsRoutes);
 
-// Error handling middleware
 app.use((err, req, res, next) => {
   if (err instanceof multer.MulterError) {
     if (err.code === 'LIMIT_FILE_SIZE') {
@@ -124,7 +94,6 @@ app.use((err, req, res, next) => {
   });
 });
 
-// 404 handler
 app.use((req, res) => {
   res.status(404).json({
     success: false,
@@ -132,13 +101,9 @@ app.use((req, res) => {
   });
 });
 
-// Start server
 async function startServer() {
   try {
-    // Connect to MongoDB
     await connectDatabase();
-
-    // Start Express server
     app.listen(PORT, () => {
       console.log('='.repeat(60));
       console.log('Timetable Notification System API');
@@ -167,7 +132,6 @@ async function startServer() {
   }
 }
 
-// Handle graceful shutdown
 process.on('SIGINT', async () => {
   console.log('\nShutting down server...');
   const { disconnectDatabase } = require('../config/database');
@@ -182,7 +146,6 @@ process.on('SIGTERM', async () => {
   process.exit(0);
 });
 
-// Start server if this file is run directly
 if (require.main === module) {
   startServer();
 }
