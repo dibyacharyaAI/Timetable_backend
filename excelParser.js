@@ -177,16 +177,38 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B') {
 
   const timetable = [];
 
-  // Helper to parse time range like "8.00 - 10.00" or "10.20 – 11.20"
+  // Helper to parse time range like "8.00 - 10.00" or "10.20 – 11.20" or "2.00 - 3.00" (PM)
   function parseTimeRange(label) {
     if (!label) return null;
     const str = String(label).replace(/[–—]/g, '-');
     const m = str.match(/(\d{1,2})\.?(\d{2})?\s*-\s*(\d{1,2})\.?(\d{2})?/);
     if (!m) return null;
-    const sHour = parseInt(m[1], 10);
+    let sHour = parseInt(m[1], 10);
     const sMin = m[2] ? parseInt(m[2], 10) : 0;
-    const eHour = parseInt(m[3], 10);
+    let eHour = parseInt(m[3], 10);
     const eMin = m[4] ? parseInt(m[4], 10) : 0;
+    
+    // Convert to 24-hour format
+    // Timetable format typically uses:
+    // - Morning: 8.00, 10.20, 11.20, 12.30 (8:00 AM, 10:20 AM, 11:20 AM, 12:30 PM)
+    // - Afternoon: 2.00, 3.20, 4.20 (2:00 PM, 3:20 PM, 4:20 PM)
+    // 
+    // Heuristic: If hour is 1-7, it's likely PM (afternoon)
+    // Exception: hour 12 stays as 12 (noon)
+    // Hours 8-11 stay as is (morning)
+    
+    // Convert start hour
+    if (sHour >= 1 && sHour <= 7) {
+      sHour += 12; // Convert to 24-hour (2.00 → 14:00, 1.30 → 13:30)
+    }
+    // hour 12 stays as 12 (12:30 PM)
+    // hours 8-11 stay as is (8:00 AM, 10:20 AM, 11:20 AM)
+    
+    // Convert end hour
+    if (eHour >= 1 && eHour <= 7) {
+      eHour += 12; // Convert to 24-hour (3.00 → 15:00, 1.30 → 13:30)
+    }
+    
     return {
       start: { hour: sHour, minute: sMin },
       end: { hour: eHour, minute: eMin }
@@ -228,8 +250,11 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B') {
       // When we encounter a new header after having processed one, treat it as next day
       if (rowNumber > 1) {
         currentDay += 1;
-        // Keep day value in 1–7 range to satisfy schema
-        currentDay = ((currentDay - 1) % 7) + 1;
+        // Limit to weekdays only (Monday-Friday, 1-5), don't allow Saturday/Sunday
+        if (currentDay > 5) {
+          currentDay = 5; // Cap at Friday
+          console.warn(`Warning: Day counter exceeded 5 (Friday). Capping at Friday. Row: ${rowNumber}`);
+        }
       }
       return;
     }

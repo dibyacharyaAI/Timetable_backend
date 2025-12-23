@@ -107,43 +107,76 @@ async function checkAndNotify(sendBulkNotificationsFn) {
 
   const upcomingClasses = [];
   
-  // Find classes happening today that start in 30 minutes
+  // Calculate how many days ahead we need to check
+  const minutesPerDay = 24 * 60; // 1440 minutes
+  const maxDaysAhead = Math.ceil(notificationTime / minutesPerDay); // Round up to cover all days
+  
+  // Find classes that start within the notification window
   for (const classEntry of timetable) {
-    if (classEntry.day !== currentDay) continue;
-
     const classStartTime = timeToMinutes(classEntry.time);
     if (!classStartTime) continue;
 
-    // Calculate time difference
-    const timeDifference = classStartTime - currentTime;
-
-    // Check if class starts in exactly 30 minutes (with 2-minute tolerance)
-    if (timeDifference >= notificationTime - 2 && timeDifference <= notificationTime + 2) {
-      // Create unique key for this notification
-      const notificationKey = `${classEntry.courseCode}-${classEntry.day}-${classStartTime}-${new Date().toDateString()}`;
+    // Check all possible days within the window
+    for (let daysOffset = 0; daysOffset <= maxDaysAhead; daysOffset++) {
+      // Calculate target day
+      let targetDay = currentDay + daysOffset;
+      // Wrap around if exceeds 7 (Sunday)
+      if (targetDay > 7) {
+        targetDay = ((targetDay - 1) % 7) + 1;
+      }
       
-      // Skip if already sent
-      if (sentNotifications.has(notificationKey)) {
-        continue;
+      // Check if this class is on the target day
+      if (classEntry.day !== targetDay) continue;
+
+      // Calculate time difference
+      let timeDifference;
+      if (daysOffset === 0) {
+        // Same day: simple difference
+        timeDifference = classStartTime - currentTime;
+      } else {
+        // Different day: calculate minutes from now to that day/time
+        timeDifference = (minutesPerDay - currentTime) + classStartTime + (daysOffset - 1) * minutesPerDay;
       }
 
-      // Find enrolled students for this course
-      const enrolledStudents = enrollments.filter(
-        enrollment => enrollment.courseCode.toUpperCase() === classEntry.courseCode.toUpperCase()
-      );
+      // Skip if negative (class already passed)
+      if (timeDifference < 0) continue;
 
-      if (enrolledStudents.length > 0) {
-        upcomingClasses.push({
-          classInfo: classEntry,
-          students: enrolledStudents,
-          notificationKey
-        });
+      // Check if class starts within the notification window
+      // Use a tolerance: for small windows (30 min), use 2 min tolerance
+      // For large windows (800 min), use a percentage (5% of window, max 30 min)
+      const tolerance = notificationTime <= 60 
+        ? 2 
+        : Math.min(30, Math.floor(notificationTime * 0.05));
+      
+      if (timeDifference >= notificationTime - tolerance && timeDifference <= notificationTime + tolerance) {
+        // Create unique key for this notification
+        const notificationKey = `${classEntry.courseCode}-${classEntry.day}-${classStartTime}-${new Date().toDateString()}`;
+        
+        // Skip if already sent
+        if (sentNotifications.has(notificationKey)) {
+          break; // Already sent, skip this class
+        }
+
+        // Find enrolled students for this course
+        const enrolledStudents = enrollments.filter(
+          enrollment => enrollment.courseCode.toUpperCase() === classEntry.courseCode.toUpperCase()
+        );
+
+        if (enrolledStudents.length > 0) {
+          upcomingClasses.push({
+            classInfo: classEntry,
+            students: enrolledStudents,
+            notificationKey
+          });
+        }
+        break; // Found a match, no need to check other days
       }
     }
   }
 
   if (upcomingClasses.length === 0) {
-    console.log('No classes found starting in 30 minutes.');
+    console.log(`No classes found starting in ${notificationTime} minutes (${Math.floor(notificationTime / 60)} hours ${notificationTime % 60} minutes).`);
+    console.log(`Current time: ${Math.floor(currentTime / 60)}:${String(currentTime % 60).padStart(2, '0')}, Current day: ${currentDay}`);
     isRunning = false;
     return;
   }

@@ -9,7 +9,8 @@
     "api": "node api/server.js",
     "api:dev": "nodemon api/server.js",
     "import:timetable": "node scripts/importTimetableFromExcel.js",
-    "import:students:csv": "node scripts/importStudentsFromCsv.js"
+    "import:students:csv": "node scripts/importStudentsFromCsv.js",
+    "clean:weekends": "node scripts/cleanWeekendEntries.js"
   },
   "keywords": [
     "timetable",

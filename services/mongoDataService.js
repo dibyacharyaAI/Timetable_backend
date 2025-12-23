@@ -16,6 +16,16 @@ async function saveTimetableEntries(timetableData) {
 
     for (const entry of timetableData) {
       try {
+        // Skip entries for Saturday (6) and Sunday (7) - only weekdays allowed
+        if (entry.day === 6 || entry.day === 7) {
+          results.errors++;
+          results.errorsList.push({
+            entry,
+            error: 'Weekend days (Saturday/Sunday) are not allowed. Only weekdays (Monday-Friday) are supported.'
+          });
+          continue;
+        }
+        
         // Check if entry already exists (same day, time, course)
         const existing = await Timetable.findOne({
           day: entry.day,
@@ -217,9 +227,10 @@ async function getStudentTimetable(studentEmail) {
     // Get course codes
     const courseCodes = enrollments.map(e => e.courseCode);
 
-    // Get timetable entries for enrolled courses
+    // Get timetable entries for enrolled courses (only weekdays: Monday-Friday, day 1-5)
     const timetableEntries = await Timetable.find({
-      courseCode: { $in: courseCodes }
+      courseCode: { $in: courseCodes },
+      day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
     }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
 
     return {
@@ -275,9 +286,10 @@ async function getTeacherTimetable(teacherEmail) {
     // Get course codes
     const courseCodes = enrollments.map(e => e.courseCode);
 
-    // Get timetable entries for courses teacher teaches
+    // Get timetable entries for courses teacher teaches (only weekdays: Monday-Friday, day 1-5)
     const timetableEntries = await Timetable.find({
-      courseCode: { $in: courseCodes }
+      courseCode: { $in: courseCodes },
+      day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
     }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
 
     return {

@@ -10,15 +10,53 @@ const { connectDatabase } = require('../config/database');
 const authRoutes = require('./routes/auth');
 const timetableRoutes = require('./routes/timetable');
 const studentsRoutes = require('./routes/students');
+const notificationsRoutes = require('./routes/notifications');
 
 // Create Express app
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// CORS Configuration
+const corsOptions = {
+  origin: function (origin, callback) {
+    // Allow requests with no origin (like mobile apps, Postman, or same-origin)
+    if (!origin) return callback(null, true);
+    
+    // List of allowed origins
+    const allowedOrigins = [
+      'http://localhost:8080',
+      'http://localhost:3000',
+      'http://localhost:5000',
+      'http://127.0.0.1:8080',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:5000'
+    ];
+    
+    // Allow any localhost origin for development
+    if (origin.includes('localhost') || origin.includes('127.0.0.1')) {
+      return callback(null, true);
+    }
+    
+    // Check if origin is in allowed list
+    if (allowedOrigins.indexOf(origin) !== -1) {
+      callback(null, true);
+    } else {
+      callback(null, true); // Allow all for development - restrict in production
+    }
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  exposedHeaders: ['Authorization']
+};
+
 // Middleware
-app.use(cors());
+app.use(cors(corsOptions));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Handle preflight requests
+app.options('*', cors(corsOptions));
 
 // Create uploads directory if it doesn't exist
 const uploadsDir = path.join(__dirname, '../uploads');
@@ -66,6 +104,7 @@ app.get('/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/timetable', upload.single('file'), timetableRoutes);
 app.use('/api/students', upload.single('file'), studentsRoutes);
+app.use('/api/notifications', notificationsRoutes);
 
 // Error handling middleware
 app.use((err, req, res, next) => {
@@ -118,6 +157,8 @@ async function startServer() {
       console.log('  GET    /api/students/timetable?email=... - Get student timetable');
       console.log('  GET    /api/students          - Get all students (admin)');
       console.log('  GET    /api/students/course/:courseCode - Get course enrollments');
+      console.log('  POST   /api/notifications/check - Trigger notification check');
+      console.log('  GET    /api/notifications/status - Get notification system status');
       console.log('='.repeat(60));
     });
   } catch (error) {
