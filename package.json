@@ -10,7 +10,10 @@
     "api:dev": "nodemon api/server.js",
     "import:timetable": "node scripts/importTimetableFromExcel.js",
     "import:students:csv": "node scripts/importStudentsFromCsv.js",
-    "clean:weekends": "node scripts/cleanWeekendEntries.js"
+    "clean:weekends": "node scripts/cleanWeekendEntries.js",
+    "check:duplicates": "node scripts/checkDuplicates.js",
+    "remove:duplicates": "node scripts/removeDuplicateTimetableEntries.js",
+    "check:conflicts": "node scripts/checkEnrollmentConflicts.js"
   },
   "keywords": [
     "timetable",

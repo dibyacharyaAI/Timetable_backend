@@ -101,9 +101,15 @@ async function checkAndNotify(sendBulkNotificationsFn) {
   isRunning = true;
   const currentDay = getCurrentDay();
   const currentTime = getCurrentTimeInMinutes();
-  const notificationTime = config.notificationTimeBeforeClass; // 30 minutes
+  const notificationTime = config.notificationTimeBeforeClass; // Default: 24 hours (1440 minutes)
 
-  console.log(`\n[${new Date().toLocaleString()}] Checking for classes starting in ${notificationTime} minutes...`);
+  const hours = Math.floor(notificationTime / 60);
+  const minutes = notificationTime % 60;
+  const timeWindowStr = hours > 0 
+    ? `${hours} hour${hours > 1 ? 's' : ''}${minutes > 0 ? ` ${minutes} minute${minutes > 1 ? 's' : ''}` : ''}`
+    : `${minutes} minute${minutes > 1 ? 's' : ''}`;
+  
+  console.log(`\n[${new Date().toLocaleString()}] Checking for classes starting in ${timeWindowStr} (${notificationTime} minutes)...`);
 
   const upcomingClasses = [];
   
@@ -142,19 +148,28 @@ async function checkAndNotify(sendBulkNotificationsFn) {
       if (timeDifference < 0) continue;
 
       // Check if class starts within the notification window
-      // Use a tolerance: for small windows (30 min), use 2 min tolerance
-      // For large windows (800 min), use a percentage (5% of window, max 30 min)
+      // For 24-hour window, we want to notify for classes starting anytime in the next 24 hours
+      // So we check if the class starts between now and (now + notificationTime)
+      // Use a tolerance: for small windows (≤60 min), use 2 min tolerance
+      // For large windows (>60 min), use a percentage (5% of window, max 30 min)
       const tolerance = notificationTime <= 60 
         ? 2 
         : Math.min(30, Math.floor(notificationTime * 0.05));
       
-      if (timeDifference >= notificationTime - tolerance && timeDifference <= notificationTime + tolerance) {
+      // For 24-hour window, check if class starts within the window (0 to notificationTime minutes from now)
+      // This means we'll notify for all classes in the next 24 hours
+      // We add a small buffer (tolerance) to account for timing variations
+      if (timeDifference >= 0 && timeDifference <= notificationTime + tolerance) {
         // Create unique key for this notification
-        const notificationKey = `${classEntry.courseCode}-${classEntry.day}-${classStartTime}-${new Date().toDateString()}`;
+        // Use a more granular key to allow re-notification if needed (e.g., different days)
+        // Format: courseCode-day-startTime-date
+        const today = new Date();
+        const dateKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        const notificationKey = `${classEntry.courseCode}-${classEntry.day}-${classStartTime}-${dateKey}`;
         
-        // Skip if already sent
+        // Skip if already sent today
         if (sentNotifications.has(notificationKey)) {
-          break; // Already sent, skip this class
+          continue; // Already sent today, skip this class
         }
 
         // Find enrolled students for this course
@@ -166,7 +181,8 @@ async function checkAndNotify(sendBulkNotificationsFn) {
           upcomingClasses.push({
             classInfo: classEntry,
             students: enrolledStudents,
-            notificationKey
+            notificationKey,
+            timeDifference: timeDifference // Include time difference for logging
           });
         }
         break; // Found a match, no need to check other days
@@ -185,10 +201,17 @@ async function checkAndNotify(sendBulkNotificationsFn) {
 
   // Send notifications
   for (const upcomingClass of upcomingClasses) {
-    const { classInfo, students, notificationKey } = upcomingClass;
+    const { classInfo, students, notificationKey, timeDifference } = upcomingClass;
+    
+    const hoursUntil = Math.floor(timeDifference / 60);
+    const minutesUntil = timeDifference % 60;
+    const timeUntilStr = hoursUntil > 0 
+      ? `${hoursUntil}h ${minutesUntil}m`
+      : `${minutesUntil}m`;
     
     console.log(`\nSending notifications for: ${classInfo.courseCode} - ${classInfo.courseName}`);
     console.log(`  Time: ${classInfo.time.start.hour}:${String(classInfo.time.start.minute).padStart(2, '0')}`);
+    console.log(`  Starts in: ${timeUntilStr}`);
     console.log(`  Room: ${classInfo.room || 'N/A'}`);
     console.log(`  Students enrolled: ${students.length}`);
 

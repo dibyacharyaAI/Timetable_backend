@@ -35,10 +35,14 @@ async function saveTimetableEntries(timetableData) {
         });
 
         if (existing) {
-          // Update existing entry
+          // Update existing entry (merge room, instructor if new values provided)
           await Timetable.findByIdAndUpdate(existing._id, {
-            ...entry,
             courseCode: entry.courseCode.toUpperCase(),
+            courseName: entry.courseName || existing.courseName,
+            room: entry.room || existing.room,
+            instructor: entry.instructor || existing.instructor,
+            semester: entry.semester || existing.semester,
+            time: entry.time,
             updatedAt: new Date()
           });
         } else {
@@ -224,14 +228,62 @@ async function getStudentTimetable(studentEmail) {
       };
     }
 
-    // Get course codes
-    const courseCodes = enrollments.map(e => e.courseCode);
+    // Get course codes (deduplicate in case of multiple enrollments for same course)
+    const courseCodes = [...new Set(enrollments.map(e => e.courseCode))];
 
     // Get timetable entries for enrolled courses (only weekdays: Monday-Friday, day 1-5)
     const timetableEntries = await Timetable.find({
       courseCode: { $in: courseCodes },
       day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
-    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 });
+
+    // Step 1: Deduplicate entries: same day, same time, same course (in case of duplicate DB entries)
+    const uniqueEntries = [];
+    const seenCourseKeys = new Set();
+    
+    for (const entry of timetableEntries) {
+      const courseKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}-${entry.courseCode}`;
+      if (!seenCourseKeys.has(courseKey)) {
+        seenCourseKeys.add(courseKey);
+        uniqueEntries.push(entry);
+      }
+    }
+
+    // Step 2: Handle time conflicts - a student cannot attend multiple courses at the same time
+    // If multiple enrolled courses are scheduled at the same time slot, keep only the first one
+    const conflictFreeEntries = [];
+    const timeSlotMap = new Map(); // Key: day-time, Value: entry
+    
+    const conflicts = []; // Track conflicts for logging
+    
+    for (const entry of uniqueEntries) {
+      const timeSlotKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}`;
+      
+      if (timeSlotMap.has(timeSlotKey)) {
+        // Conflict detected - student enrolled in multiple courses at same time
+        const existingEntry = timeSlotMap.get(timeSlotKey);
+        conflicts.push({
+          day: entry.day,
+          time: `${entry.time.start.hour}:${String(entry.time.start.minute).padStart(2, '0')}`,
+          course1: existingEntry.courseCode,
+          course2: entry.courseCode
+        });
+        // Keep the first one (already in map), skip this one
+        continue;
+      }
+      
+      // No conflict, add to map and result
+      timeSlotMap.set(timeSlotKey, entry);
+      conflictFreeEntries.push(entry);
+    }
+
+    // Log conflicts if any (for debugging/admin awareness)
+    if (conflicts.length > 0) {
+      console.warn(`⚠ Time conflicts detected for student ${studentEmail}:`);
+      conflicts.forEach(conflict => {
+        console.warn(`  Day ${conflict.day} at ${conflict.time}: ${conflict.course1} vs ${conflict.course2} (keeping ${conflict.course1})`);
+      });
+    }
 
     return {
       user: {
@@ -240,8 +292,9 @@ async function getStudentTimetable(studentEmail) {
         studentId: student.studentId,
         role: student.role
       },
-      timetable: timetableEntries,
-      enrolledCourses: courseCodes
+      timetable: conflictFreeEntries,
+      enrolledCourses: courseCodes,
+      conflicts: conflicts.length > 0 ? conflicts : undefined // Include conflicts info if any
     };
   } catch (error) {
     throw new Error(`Error fetching student timetable: ${error.message}`);
@@ -283,14 +336,62 @@ async function getTeacherTimetable(teacherEmail) {
       };
     }
 
-    // Get course codes
-    const courseCodes = enrollments.map(e => e.courseCode);
+    // Get course codes (deduplicate in case of multiple enrollments for same course)
+    const courseCodes = [...new Set(enrollments.map(e => e.courseCode))];
 
     // Get timetable entries for courses teacher teaches (only weekdays: Monday-Friday, day 1-5)
     const timetableEntries = await Timetable.find({
       courseCode: { $in: courseCodes },
       day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
-    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 });
+
+    // Step 1: Deduplicate entries: same day, same time, same course (in case of duplicate DB entries)
+    const uniqueEntries = [];
+    const seenCourseKeys = new Set();
+    
+    for (const entry of timetableEntries) {
+      const courseKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}-${entry.courseCode}`;
+      if (!seenCourseKeys.has(courseKey)) {
+        seenCourseKeys.add(courseKey);
+        uniqueEntries.push(entry);
+      }
+    }
+
+    // Step 2: Handle time conflicts - a teacher cannot teach multiple courses at the same time
+    // If multiple courses are scheduled at the same time slot, keep only the first one
+    const conflictFreeEntries = [];
+    const timeSlotMap = new Map(); // Key: day-time, Value: entry
+    
+    const conflicts = []; // Track conflicts for logging
+    
+    for (const entry of uniqueEntries) {
+      const timeSlotKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}`;
+      
+      if (timeSlotMap.has(timeSlotKey)) {
+        // Conflict detected - teacher teaching multiple courses at same time
+        const existingEntry = timeSlotMap.get(timeSlotKey);
+        conflicts.push({
+          day: entry.day,
+          time: `${entry.time.start.hour}:${String(entry.time.start.minute).padStart(2, '0')}`,
+          course1: existingEntry.courseCode,
+          course2: entry.courseCode
+        });
+        // Keep the first one (already in map), skip this one
+        continue;
+      }
+      
+      // No conflict, add to map and result
+      timeSlotMap.set(timeSlotKey, entry);
+      conflictFreeEntries.push(entry);
+    }
+
+    // Log conflicts if any (for debugging/admin awareness)
+    if (conflicts.length > 0) {
+      console.warn(`⚠ Time conflicts detected for teacher ${teacherEmail}:`);
+      conflicts.forEach(conflict => {
+        console.warn(`  Day ${conflict.day} at ${conflict.time}: ${conflict.course1} vs ${conflict.course2} (keeping ${conflict.course1})`);
+      });
+    }
 
     return {
       teacher: {
@@ -298,8 +399,9 @@ async function getTeacherTimetable(teacherEmail) {
         email: teacher.email,
         studentId: teacher.studentId
       },
-      timetable: timetableEntries,
-      teachingCourses: courseCodes
+      timetable: conflictFreeEntries,
+      teachingCourses: courseCodes,
+      conflicts: conflicts.length > 0 ? conflicts : undefined // Include conflicts info if any
     };
   } catch (error) {
     throw new Error(`Error fetching teacher timetable: ${error.message}`);

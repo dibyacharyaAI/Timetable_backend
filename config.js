@@ -26,7 +26,7 @@ module.exports = {
   timetableFile: timetableFile,
   
   // Notification settings
-  notificationTimeBeforeClass: parseInt(process.env.NOTIFICATION_TIME_BEFORE_CLASS) || 800, // minutes before class to send notification
+  notificationTimeBeforeClass: parseInt(process.env.NOTIFICATION_TIME_BEFORE_CLASS) || 1440, // minutes before class to send notification (default: 24 hours = 1440 minutes)
   
   // Email configuration (will be overridden by .env)
   email: {

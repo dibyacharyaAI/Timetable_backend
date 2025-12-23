@@ -80,6 +80,8 @@ const timetableSchema = new mongoose.Schema({
 // Compound index for efficient queries
 timetableSchema.index({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
 timetableSchema.index({ courseCode: 1, day: 1 });
+// Unique index to prevent duplicate entries (same day, time, course)
+timetableSchema.index({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 }, { unique: true, sparse: true });
 
 /**
  * Get timetable entry model

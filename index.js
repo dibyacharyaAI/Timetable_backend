@@ -243,8 +243,8 @@ async function main() {
 
   try {
     if (command === 'test-email') {
-      const testEmail = args[1];
-      await testEmail(testEmail);
+      const testEmailAddress = args[1];
+      await testEmail(testEmailAddress);
     } else if (command === 'status') {
       await showStatus();
     } else if (command === 'reload') {

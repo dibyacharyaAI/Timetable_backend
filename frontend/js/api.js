@@ -152,3 +152,17 @@ async function getNotificationStatus() {
     return handleResponse(response);
 }
 
+/**
+ * Test email service
+ */
+async function testEmail(email) {
+    const response = await fetch(`${API_BASE_URL}/notifications/test-email`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ email }),
+        credentials: 'include'
+    });
+    
+    return handleResponse(response);
+}
+

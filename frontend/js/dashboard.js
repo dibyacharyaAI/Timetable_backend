@@ -66,6 +66,14 @@ function setupEventListeners() {
         });
     }
     
+    // Test email button
+    const testEmailBtn = document.getElementById('testEmailBtn');
+    if (testEmailBtn) {
+        testEmailBtn.addEventListener('click', () => {
+            testEmailService();
+        });
+    }
+    
     // Change password button
     const changePasswordBtn = document.getElementById('changePasswordBtn');
     if (changePasswordBtn) {
@@ -274,6 +282,64 @@ async function triggerNotificationCheck() {
         if (triggerBtn) {
             triggerBtn.disabled = false;
             triggerBtn.textContent = '🔔 Send Notifications';
+        }
+    }
+}
+
+async function testEmailService() {
+    const user = getCurrentUser();
+    const testEmailAddress = user ? user.email : '';
+    
+    if (!testEmailAddress) {
+        alert('Unable to get your email address. Please log in again.');
+        return;
+    }
+    
+    const testBtn = document.getElementById('testEmailBtn');
+    const errorMessage = document.getElementById('errorMessage');
+    const successMessage = document.getElementById('successMessage');
+    
+    // Hide previous messages
+    if (errorMessage) errorMessage.style.display = 'none';
+    if (successMessage) successMessage.style.display = 'none';
+    
+    // Confirm before sending
+    if (!confirm(`Send test email to ${testEmailAddress}?`)) {
+        return;
+    }
+    
+    // Disable button and show loading
+    if (testBtn) {
+        testBtn.disabled = true;
+        testBtn.textContent = '⏳ Sending...';
+    }
+    
+    try {
+        const response = await testEmail(testEmailAddress);
+        
+        // Show success message
+        if (successMessage) {
+            successMessage.textContent = `Test email sent successfully to ${testEmailAddress}! Check your inbox.`;
+            successMessage.style.display = 'block';
+            
+            // Auto-hide after 5 seconds
+            setTimeout(() => {
+                successMessage.style.display = 'none';
+            }, 5000);
+        }
+    } catch (error) {
+        console.error('Error sending test email:', error);
+        
+        // Show error message
+        if (errorMessage) {
+            errorMessage.textContent = error.message || 'Failed to send test email. Please check SendGrid configuration.';
+            errorMessage.style.display = 'block';
+        }
+    } finally {
+        // Re-enable button
+        if (testBtn) {
+            testBtn.disabled = false;
+            testBtn.textContent = '📧 Test Email';
         }
     }
 }
