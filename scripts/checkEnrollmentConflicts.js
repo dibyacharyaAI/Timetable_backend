@@ -157,3 +157,4 @@ async function checkStudentConflicts(student, Enrollment, Timetable, showDetails
 }
 
 checkEnrollmentConflicts();
+
