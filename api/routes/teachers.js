@@ -7,6 +7,7 @@ const { authenticateToken, requireAdmin } = require('../../middleware/auth');
 const { getTeacherAssignmentModel } = require('../../models/TeacherAssignment');
 const { getStudentModel } = require('../../models/Student');
 const { getTimetableModel } = require('../../models/Timetable');
+const { formatTimetableEntries } = require('../../utils/timeFormatter');
 
 // Configure multer for file uploads
 const upload = multer({ dest: 'uploads/' });
@@ -239,10 +240,12 @@ router.get('/my-timetable', authenticateToken, async (req, res) => {
       $or: orConditions
     }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
 
+    const formattedEntries = formatTimetableEntries(timetableEntries);
+
     res.json({
       success: true,
-      count: timetableEntries.length,
-      data: timetableEntries
+      count: formattedEntries.length,
+      data: formattedEntries
     });
   } catch (error) {
     res.status(500).json({
@@ -317,6 +320,7 @@ router.get('/availability/:teacherId', authenticateToken, requireAdmin, async (r
 
     // Calculate free slots (working hours: 8 AM - 6 PM, Monday-Friday)
     const freeSlots = calculateFreeSlots(schedule);
+    const formattedSchedule = formatTimetableEntries(schedule);
 
     res.json({
       success: true,
@@ -326,7 +330,7 @@ router.get('/availability/:teacherId', authenticateToken, requireAdmin, async (r
         email: teacher.email
       },
       schemas: [...new Set(assignments.map(a => a.schema))],
-      currentSchedule: schedule,
+      currentSchedule: formattedSchedule,
       freeSlots,
       statistics: {
         totalClasses: schedule.length,

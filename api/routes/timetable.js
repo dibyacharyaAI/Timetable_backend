@@ -3,6 +3,7 @@ const router = express.Router();
 const { authenticateToken, requireAdmin, optionalAuth } = require('../../middleware/auth');
 const { saveTimetableEntries, getTimetableEntries } = require('../../services/mongoDataService');
 const { parseTimetable } = require('../../excelParser');
+const { formatTimetableEntries } = require('../../utils/timeFormatter');
 
 /**
  * Upload timetable from Excel file
@@ -127,11 +128,12 @@ router.get('/', optionalAuth, async (req, res) => {
     }
 
     const entries = await getTimetableEntries(filters);
+    const formattedEntries = formatTimetableEntries(entries);
 
     res.json({
       success: true,
-      count: entries.length,
-      data: entries
+      count: formattedEntries.length,
+      data: formattedEntries
     });
   } catch (error) {
     res.status(500).json({
@@ -162,12 +164,13 @@ router.get('/day/:day', optionalAuth, async (req, res) => {
     }
 
     const entries = await getTimetableEntries(filters);
+    const formattedEntries = formatTimetableEntries(entries);
 
     res.json({
       success: true,
       day,
-      count: entries.length,
-      data: entries
+      count: formattedEntries.length,
+      data: formattedEntries
     });
   } catch (error) {
     res.status(500).json({
@@ -230,12 +233,13 @@ router.post('/search', authenticateToken, requireAdmin, async (req, res) => {
     }
 
     const entries = await getTimetableEntries(filters);
+    const formattedEntries = formatTimetableEntries(entries);
 
     res.json({
       success: true,
       filters: filters,
-      count: entries.length,
-      data: entries
+      count: formattedEntries.length,
+      data: formattedEntries
     });
   } catch (error) {
     res.status(500).json({
