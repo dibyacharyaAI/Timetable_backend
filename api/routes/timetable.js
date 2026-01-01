@@ -59,12 +59,19 @@ router.post('/upload', authenticateToken, requireAdmin, async (req, res) => {
  */
 router.post('/', authenticateToken, requireAdmin, async (req, res) => {
   try {
-    const { day, time, courseCode, courseName, room, instructor, semester } = req.body;
+    const { day, time, courseCode, courseName, room, instructor, semester, schema } = req.body;
 
-    if (!day || !time || !time.start || !courseCode) {
+    if (!day || !time || !time.start || !courseCode || !schema) {
       return res.status(400).json({
         success: false,
-        message: 'Day, time.start, and courseCode are required'
+        message: 'Day, time.start, courseCode, and schema are required'
+      });
+    }
+
+    if (!['A', 'B'].includes(schema.toUpperCase())) {
+      return res.status(400).json({
+        success: false,
+        message: 'Schema must be either A or B'
       });
     }
 
@@ -84,7 +91,8 @@ router.post('/', authenticateToken, requireAdmin, async (req, res) => {
       courseName: courseName || '',
       room: room || '',
       instructor: instructor || '',
-      semester: semester || 'SPRING-2026'
+      semester: semester || 'SPRING-2026',
+      schema: schema.toUpperCase()
     }];
 
     const results = await saveTimetableEntries(timetableData);
@@ -106,7 +114,7 @@ router.post('/', authenticateToken, requireAdmin, async (req, res) => {
 /**
  * Get timetable entries
  * GET /api/timetable
- * Optional: Query params: day, courseCode, semester
+ * Optional: Query params: day, courseCode, semester, schema
  */
 router.get('/', optionalAuth, async (req, res) => {
   try {
@@ -114,6 +122,9 @@ router.get('/', optionalAuth, async (req, res) => {
     if (req.query.day) filters.day = parseInt(req.query.day);
     if (req.query.courseCode) filters.courseCode = req.query.courseCode;
     if (req.query.semester) filters.semester = req.query.semester;
+    if (req.query.schema && ['A', 'B'].includes(req.query.schema.toUpperCase())) {
+      filters.schema = req.query.schema.toUpperCase();
+    }
 
     const entries = await getTimetableEntries(filters);
 
@@ -145,7 +156,12 @@ router.get('/day/:day', optionalAuth, async (req, res) => {
       });
     }
 
-    const entries = await getTimetableEntries({ day });
+    const filters = { day };
+    if (req.query.schema && ['A', 'B'].includes(req.query.schema.toUpperCase())) {
+      filters.schema = req.query.schema.toUpperCase();
+    }
+
+    const entries = await getTimetableEntries(filters);
 
     res.json({
       success: true,
@@ -157,6 +173,189 @@ router.get('/day/:day', optionalAuth, async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Error fetching timetable',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Advanced search/filter for timetable (Admin only)
+ * POST /api/timetable/search
+ * Supports multiple filters: schema, day, courseCode, instructor, room, timeRange
+ */
+router.post('/search', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const { schema, day, courseCode, instructor, room, semester, timeRange } = req.body;
+
+    const filters = {};
+
+    if (schema && ['A', 'B'].includes(schema.toUpperCase())) {
+      filters.schema = schema.toUpperCase();
+    }
+
+    if (day) {
+      if (Array.isArray(day)) {
+        filters.day = { $in: day.map(d => parseInt(d)) };
+      } else {
+        filters.day = parseInt(day);
+      }
+    }
+
+    if (courseCode) {
+      if (Array.isArray(courseCode)) {
+        filters.courseCode = { $in: courseCode.map(c => c.toUpperCase()) };
+      } else {
+        filters.courseCode = courseCode.toUpperCase();
+      }
+    }
+
+    if (instructor) {
+      filters.instructor = { $regex: instructor, $options: 'i' };
+    }
+
+    if (room) {
+      filters.room = { $regex: room, $options: 'i' };
+    }
+
+    if (semester) {
+      filters.semester = semester;
+    }
+
+    // Time range filter (e.g., find classes between 9 AM and 12 PM)
+    if (timeRange && timeRange.startHour !== undefined && timeRange.endHour !== undefined) {
+      filters['time.start.hour'] = {
+        $gte: parseInt(timeRange.startHour),
+        $lte: parseInt(timeRange.endHour)
+      };
+    }
+
+    const entries = await getTimetableEntries(filters);
+
+    res.json({
+      success: true,
+      filters: filters,
+      count: entries.length,
+      data: entries
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error searching timetable',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Get all unique instructors (Admin only)
+ * GET /api/timetable/instructors
+ */
+router.get('/instructors', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const { getTimetableModel } = require('../../models/Timetable');
+    const Timetable = getTimetableModel();
+
+    const schema = req.query.schema;
+    const filter = {};
+
+    if (schema && ['A', 'B'].includes(schema.toUpperCase())) {
+      filter.schema = schema.toUpperCase();
+    }
+
+    const instructors = await Timetable.distinct('instructor', filter);
+    const filteredInstructors = instructors.filter(i => i && i.trim() !== '');
+
+    res.json({
+      success: true,
+      count: filteredInstructors.length,
+      data: filteredInstructors.sort()
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching instructors',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Get all unique course codes (Admin only)
+ * GET /api/timetable/courses
+ */
+router.get('/courses', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const { getTimetableModel } = require('../../models/Timetable');
+    const Timetable = getTimetableModel();
+
+    const schema = req.query.schema;
+    const filter = {};
+
+    if (schema && ['A', 'B'].includes(schema.toUpperCase())) {
+      filter.schema = schema.toUpperCase();
+    }
+
+    const courses = await Timetable.distinct('courseCode', filter);
+
+    res.json({
+      success: true,
+      count: courses.length,
+      data: courses.sort()
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching courses',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Get timetable statistics (Admin only)
+ * GET /api/timetable/stats
+ */
+router.get('/stats', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const { getTimetableModel } = require('../../models/Timetable');
+    const Timetable = getTimetableModel();
+
+    const totalEntries = await Timetable.countDocuments();
+    const schemaACount = await Timetable.countDocuments({ schema: 'A' });
+    const schemaBCount = await Timetable.countDocuments({ schema: 'B' });
+
+    const uniqueCourses = await Timetable.distinct('courseCode');
+    const uniqueInstructors = await Timetable.distinct('instructor');
+    const uniqueRooms = await Timetable.distinct('room');
+
+    const dayDistribution = await Timetable.aggregate([
+      { $group: { _id: '$day', count: { $sum: 1 } } },
+      { $sort: { _id: 1 } }
+    ]);
+
+    const schemaDistribution = await Timetable.aggregate([
+      { $group: { _id: '$schema', count: { $sum: 1 } } }
+    ]);
+
+    res.json({
+      success: true,
+      statistics: {
+        total: totalEntries,
+        bySchema: {
+          A: schemaACount,
+          B: schemaBCount
+        },
+        uniqueCourses: uniqueCourses.length,
+        uniqueInstructors: uniqueInstructors.filter(i => i && i.trim() !== '').length,
+        uniqueRooms: uniqueRooms.filter(r => r && r.trim() !== '').length,
+        byDay: dayDistribution,
+        bySchemaDetailed: schemaDistribution
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching statistics',
       error: error.message
     });
   }

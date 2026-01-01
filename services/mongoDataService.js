@@ -26,12 +26,13 @@ async function saveTimetableEntries(timetableData) {
           continue;
         }
         
-        // Check if entry already exists (same day, time, course)
+        // Check if entry already exists (same day, time, course, and schema)
         const existing = await Timetable.findOne({
           day: entry.day,
           'time.start.hour': entry.time.start.hour,
           'time.start.minute': entry.time.start.minute,
-          courseCode: entry.courseCode.toUpperCase()
+          courseCode: entry.courseCode.toUpperCase(),
+          schema: entry.schema || 'A' // Include schema in duplicate check
         });
 
         if (existing) {
@@ -42,6 +43,7 @@ async function saveTimetableEntries(timetableData) {
             room: entry.room || existing.room,
             instructor: entry.instructor || existing.instructor,
             semester: entry.semester || existing.semester,
+            schema: entry.schema || existing.schema || 'A',
             time: entry.time,
             updatedAt: new Date()
           });
@@ -49,7 +51,8 @@ async function saveTimetableEntries(timetableData) {
           // Create new entry
           await Timetable.create({
             ...entry,
-            courseCode: entry.courseCode.toUpperCase()
+            courseCode: entry.courseCode.toUpperCase(),
+            schema: entry.schema || 'A' // Ensure schema is set
           });
         }
         results.saved++;

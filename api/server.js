@@ -11,6 +11,7 @@ const authRoutes = require('./routes/auth');
 const timetableRoutes = require('./routes/timetable');
 const studentsRoutes = require('./routes/students');
 const notificationsRoutes = require('./routes/notifications');
+const teachersRoutes = require('./routes/teachers');
 
 // Create Express app
 const app = express();
@@ -75,6 +76,7 @@ app.get('/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/timetable', upload.single('file'), timetableRoutes);
 app.use('/api/students', upload.single('file'), studentsRoutes);
+app.use('/api/teachers', upload.single('file'), teachersRoutes);
 app.use('/api/notifications', notificationsRoutes);
 
 app.use((err, req, res, next) => {
@@ -122,6 +124,11 @@ async function startServer() {
       console.log('  GET    /api/students/timetable?email=... - Get student timetable');
       console.log('  GET    /api/students          - Get all students (admin)');
       console.log('  GET    /api/students/course/:courseCode - Get course enrollments');
+      console.log('  POST   /api/teachers/upload-assignments - Upload teacher assignments (CSV)');
+      console.log('  GET    /api/teachers          - Get all teachers (admin)');
+      console.log('  GET    /api/teachers/my-courses - Get teacher courses');
+      console.log('  GET    /api/teachers/my-timetable - Get teacher timetable');
+      console.log('  GET    /api/teachers/availability/:teacherId - Get professor availability (admin)');
       console.log('  POST   /api/notifications/check - Trigger notification check');
       console.log('  GET    /api/notifications/status - Get notification system status');
       console.log('='.repeat(60));

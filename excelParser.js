@@ -54,7 +54,7 @@ function getSheetNames() {
  * Parse timetable data from a sheet
  * Assumes timetable format with columns: Day, Time, Course Code, Course Name, Room, etc.
  */
-async function parseTimetable(sheetName = null) {
+async function parseTimetable(sheetName = null, schema = 'A') {
   if (!workbook) {
     throw new Error('Workbook not loaded. Call loadWorkbook() first.');
   }
@@ -135,6 +135,7 @@ async function parseTimetable(sheetName = null) {
           courseName,
           room,
           instructor,
+          schema: schema.toUpperCase(),
           rawRow: row
         });
       }
@@ -165,7 +166,7 @@ async function parseTimetable(sheetName = null) {
  * - courseCode/courseName from the cell
  * - room from the appropriate room column
  */
-async function parseTimetableSchemeB(sheetName = 'Scheme-B') {
+async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
   if (!workbook) {
     throw new Error('Workbook not loaded. Call loadWorkbook() first.');
   }
@@ -297,6 +298,7 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B') {
         courseName: subject,
         room,
         instructor: '',
+        schema: schema.toUpperCase(),
         rawRow: [A, section, room, subject]
       });
     }

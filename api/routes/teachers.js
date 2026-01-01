@@ -1,0 +1,467 @@
+const express = require('express');
+const router = express.Router();
+const multer = require('multer');
+const csv = require('csv-parser');
+const fs = require('fs');
+const { authenticateToken, requireAdmin } = require('../../middleware/auth');
+const { getTeacherAssignmentModel } = require('../../models/TeacherAssignment');
+const { getStudentModel } = require('../../models/Student');
+const { getTimetableModel } = require('../../models/Timetable');
+
+// Configure multer for file uploads
+const upload = multer({ dest: 'uploads/' });
+
+/**
+ * Upload teacher-course mapping
+ * POST /api/teachers/upload-assignments
+ * Requires: Admin authentication, CSV file
+ * CSV Format: email, courseCode, schema
+ */
+router.post('/upload-assignments', authenticateToken, requireAdmin, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'CSV file is required. Upload file with field name "file"'
+      });
+    }
+
+    const assignments = [];
+    const errors = [];
+
+    // Read and parse CSV
+    fs.createReadStream(req.file.path)
+      .pipe(csv())
+      .on('data', (row) => {
+        // Expected columns: email, courseCode, schema
+        const email = row.email || row.Email;
+        const courseCode = row.courseCode || row.CourseCode || row['Course Code'];
+        const schema = row.schema || row.Schema;
+
+        if (email && courseCode && schema) {
+          assignments.push({
+            email: email.toLowerCase().trim(),
+            courseCode: courseCode.toUpperCase().trim(),
+            schema: schema.toUpperCase().trim()
+          });
+        }
+      })
+      .on('end', async () => {
+        try {
+          const Student = getStudentModel();
+          const TeacherAssignment = getTeacherAssignmentModel();
+
+          let saved = 0;
+          let skipped = 0;
+
+          for (const assignment of assignments) {
+            // Find teacher by email
+            const teacher = await Student.findOne({
+              email: assignment.email,
+              role: 'teacher'
+            });
+
+            if (!teacher) {
+              errors.push(`Teacher not found: ${assignment.email}`);
+              skipped++;
+              continue;
+            }
+
+            // Validate schema
+            if (!['A', 'B'].includes(assignment.schema)) {
+              errors.push(`Invalid schema for ${assignment.email}, ${assignment.courseCode}: ${assignment.schema}`);
+              skipped++;
+              continue;
+            }
+
+            // Create or update assignment
+            try {
+              await TeacherAssignment.findOneAndUpdate(
+                {
+                  teacher: teacher._id,
+                  courseCode: assignment.courseCode,
+                  schema: assignment.schema
+                },
+                {
+                  teacher: teacher._id,
+                  courseCode: assignment.courseCode,
+                  schema: assignment.schema,
+                  isActive: true
+                },
+                { upsert: true, new: true }
+              );
+              saved++;
+            } catch (err) {
+              errors.push(`Error saving ${assignment.email}, ${assignment.courseCode}: ${err.message}`);
+              skipped++;
+            }
+          }
+
+          // Clean up uploaded file
+          fs.unlinkSync(req.file.path);
+
+          res.json({
+            success: true,
+            message: 'Teacher assignments uploaded successfully',
+            data: {
+              total: assignments.length,
+              saved,
+              skipped,
+              errors
+            }
+          });
+        } catch (error) {
+          // Clean up uploaded file
+          if (fs.existsSync(req.file.path)) {
+            fs.unlinkSync(req.file.path);
+          }
+
+          res.status(500).json({
+            success: false,
+            message: 'Error processing assignments',
+            error: error.message
+          });
+        }
+      })
+      .on('error', (error) => {
+        // Clean up uploaded file
+        if (fs.existsSync(req.file.path)) {
+          fs.unlinkSync(req.file.path);
+        }
+
+        res.status(500).json({
+          success: false,
+          message: 'Error reading CSV file',
+          error: error.message
+        });
+      });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error uploading teacher assignments',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Get teacher's assigned courses
+ * GET /api/teachers/my-courses
+ * Requires: Teacher authentication
+ */
+router.get('/my-courses', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'teacher') {
+      return res.status(403).json({
+        success: false,
+        message: 'Teacher access required'
+      });
+    }
+
+    const TeacherAssignment = getTeacherAssignmentModel();
+    const assignments = await TeacherAssignment.find({
+      teacher: req.user._id,
+      isActive: true
+    }).select('courseCode schema semester');
+
+    res.json({
+      success: true,
+      count: assignments.length,
+      data: assignments
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching teacher courses',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Get teacher's timetable (filtered by their assigned courses)
+ * GET /api/teachers/my-timetable
+ * Requires: Teacher authentication
+ * Query params: schema (optional, A or B)
+ */
+router.get('/my-timetable', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'teacher') {
+      return res.status(403).json({
+        success: false,
+        message: 'Teacher access required'
+      });
+    }
+
+    const TeacherAssignment = getTeacherAssignmentModel();
+    const Timetable = getTimetableModel();
+
+    // Get teacher's assigned courses
+    const assignmentFilter = {
+      teacher: req.user._id,
+      isActive: true
+    };
+
+    if (req.query.schema && ['A', 'B'].includes(req.query.schema.toUpperCase())) {
+      assignmentFilter.schema = req.query.schema.toUpperCase();
+    }
+
+    const assignments = await TeacherAssignment.find(assignmentFilter);
+
+    if (assignments.length === 0) {
+      return res.json({
+        success: true,
+        message: 'No courses assigned',
+        count: 0,
+        data: []
+      });
+    }
+
+    // Build query to get timetable entries for assigned courses
+    const coursesBySchema = {};
+    assignments.forEach(assignment => {
+      if (!coursesBySchema[assignment.schema]) {
+        coursesBySchema[assignment.schema] = [];
+      }
+      coursesBySchema[assignment.schema].push(assignment.courseCode);
+    });
+
+    // Build OR query for each schema-course combination
+    const orConditions = [];
+    Object.entries(coursesBySchema).forEach(([schema, courses]) => {
+      orConditions.push({
+        schema,
+        courseCode: { $in: courses }
+      });
+    });
+
+    const timetableEntries = await Timetable.find({
+      $or: orConditions
+    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+
+    res.json({
+      success: true,
+      count: timetableEntries.length,
+      data: timetableEntries
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching teacher timetable',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Get professor availability (Admin only)
+ * GET /api/teachers/availability/:teacherId
+ * Requires: Admin authentication
+ * Shows: current schedule, free slots, schema info, course details
+ */
+router.get('/availability/:teacherId', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const Student = getStudentModel();
+    const TeacherAssignment = getTeacherAssignmentModel();
+    const Timetable = getTimetableModel();
+
+    // Find teacher
+    const teacher = await Student.findById(req.params.teacherId);
+    if (!teacher || teacher.role !== 'teacher') {
+      return res.status(404).json({
+        success: false,
+        message: 'Teacher not found'
+      });
+    }
+
+    // Get teacher's assigned courses
+    const assignments = await TeacherAssignment.find({
+      teacher: teacher._id,
+      isActive: true
+    });
+
+    if (assignments.length === 0) {
+      return res.json({
+        success: true,
+        message: 'No courses assigned to this teacher',
+        teacher: {
+          id: teacher._id,
+          name: teacher.name,
+          email: teacher.email
+        },
+        schedule: [],
+        freeSlots: []
+      });
+    }
+
+    // Build query for timetable
+    const coursesBySchema = {};
+    assignments.forEach(assignment => {
+      if (!coursesBySchema[assignment.schema]) {
+        coursesBySchema[assignment.schema] = [];
+      }
+      coursesBySchema[assignment.schema].push(assignment.courseCode);
+    });
+
+    const orConditions = [];
+    Object.entries(coursesBySchema).forEach(([schema, courses]) => {
+      orConditions.push({
+        schema,
+        courseCode: { $in: courses }
+      });
+    });
+
+    const schedule = await Timetable.find({
+      $or: orConditions
+    }).sort({ schema: 1, day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+
+    // Calculate free slots (working hours: 8 AM - 6 PM, Monday-Friday)
+    const freeSlots = calculateFreeSlots(schedule);
+
+    res.json({
+      success: true,
+      teacher: {
+        id: teacher._id,
+        name: teacher.name,
+        email: teacher.email
+      },
+      schemas: [...new Set(assignments.map(a => a.schema))],
+      currentSchedule: schedule,
+      freeSlots,
+      statistics: {
+        totalClasses: schedule.length,
+        schemasTeaching: [...new Set(schedule.map(s => s.schema))],
+        coursesTeaching: [...new Set(schedule.map(s => s.courseCode))]
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching teacher availability',
+      error: error.message
+    });
+  }
+});
+
+/**
+ * Helper function to calculate free time slots
+ */
+function calculateFreeSlots(schedule) {
+  const WORK_START = 8;  // 8 AM
+  const WORK_END = 18;   // 6 PM
+  const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+
+  const freeSlots = [];
+
+  // Group schedule by day and schema
+  const scheduleByDaySchema = {};
+  schedule.forEach(entry => {
+    const key = `${entry.schema}-${entry.day}`;
+    if (!scheduleByDaySchema[key]) {
+      scheduleByDaySchema[key] = [];
+    }
+    scheduleByDaySchema[key].push({
+      start: entry.time.start.hour + entry.time.start.minute / 60,
+      end: entry.time.end ? entry.time.end.hour + entry.time.end.minute / 60 : entry.time.start.hour + 1
+    });
+  });
+
+  // For each schema and day, find free slots
+  const schemas = [...new Set(schedule.map(s => s.schema))];
+  schemas.forEach(schema => {
+    for (let day = 1; day <= 5; day++) {
+      const key = `${schema}-${day}`;
+      const daySchedule = scheduleByDaySchema[key] || [];
+
+      // Sort by start time
+      daySchedule.sort((a, b) => a.start - b.start);
+
+      let currentTime = WORK_START;
+
+      daySchedule.forEach(slot => {
+        if (slot.start > currentTime) {
+          // Found a free slot
+          freeSlots.push({
+            schema,
+            day,
+            dayName: DAYS[day - 1],
+            start: {
+              hour: Math.floor(currentTime),
+              minute: Math.round((currentTime % 1) * 60)
+            },
+            end: {
+              hour: Math.floor(slot.start),
+              minute: Math.round((slot.start % 1) * 60)
+            }
+          });
+        }
+        currentTime = Math.max(currentTime, slot.end);
+      });
+
+      // Check for free time after last class
+      if (currentTime < WORK_END) {
+        freeSlots.push({
+          schema,
+          day,
+          dayName: DAYS[day - 1],
+          start: {
+            hour: Math.floor(currentTime),
+            minute: Math.round((currentTime % 1) * 60)
+          },
+          end: {
+            hour: WORK_END,
+            minute: 0
+          }
+        });
+      }
+    }
+  });
+
+  return freeSlots;
+}
+
+/**
+ * Get all teachers with their assignments (Admin only)
+ * GET /api/teachers
+ */
+router.get('/', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const Student = getStudentModel();
+    const TeacherAssignment = getTeacherAssignmentModel();
+
+    const teachers = await Student.find({ role: 'teacher', isActive: true }).select('-password');
+
+    const teachersWithAssignments = await Promise.all(
+      teachers.map(async (teacher) => {
+        const assignments = await TeacherAssignment.find({
+          teacher: teacher._id,
+          isActive: true
+        }).select('courseCode schema semester');
+
+        return {
+          id: teacher._id,
+          name: teacher.name,
+          email: teacher.email,
+          studentId: teacher.studentId,
+          assignments: assignments,
+          schemasTeaching: [...new Set(assignments.map(a => a.schema))],
+          coursesCount: assignments.length
+        };
+      })
+    );
+
+    res.json({
+      success: true,
+      count: teachersWithAssignments.length,
+      data: teachersWithAssignments
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error fetching teachers',
+      error: error.message
+    });
+  }
+});
+
+module.exports = router;

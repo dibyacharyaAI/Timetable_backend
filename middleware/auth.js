@@ -81,6 +81,34 @@ function requireAdmin(req, res, next) {
 }
 
 /**
+ * Check if user is teacher
+ */
+function requireTeacher(req, res, next) {
+  if (req.user && req.user.role === 'teacher') {
+    next();
+  } else {
+    return res.status(403).json({
+      success: false,
+      message: 'Teacher access required'
+    });
+  }
+}
+
+/**
+ * Check if user is admin or teacher
+ */
+function requireAdminOrTeacher(req, res, next) {
+  if (req.user && (req.user.role === 'admin' || req.user.role === 'teacher')) {
+    next();
+  } else {
+    return res.status(403).json({
+      success: false,
+      message: 'Admin or teacher access required'
+    });
+  }
+}
+
+/**
  * Optional authentication - doesn't fail if no token
  */
 async function optionalAuth(req, res, next) {
@@ -128,5 +156,7 @@ async function optionalAuth(req, res, next) {
 module.exports = {
   authenticateToken,
   requireAdmin,
+  requireTeacher,
+  requireAdminOrTeacher,
   optionalAuth
 };
