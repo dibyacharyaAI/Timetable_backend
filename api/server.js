@@ -74,9 +74,9 @@ app.get('/health', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
-app.use('/api/timetable', upload.single('file'), timetableRoutes);
-app.use('/api/students', upload.single('file'), studentsRoutes);
-app.use('/api/teachers', upload.single('file'), teachersRoutes);
+app.use('/api/timetable', timetableRoutes);
+app.use('/api/students', studentsRoutes);
+app.use('/api/teachers', teachersRoutes);
 app.use('/api/notifications', notificationsRoutes);
 
 app.use((err, req, res, next) => {

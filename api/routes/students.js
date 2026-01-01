@@ -1,5 +1,8 @@
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 const { authenticateToken, requireAdmin, optionalAuth } = require('../../middleware/auth');
 const { 
   saveEnrollments, 
@@ -10,12 +13,42 @@ const {
 } = require('../../services/mongoDataService');
 const { parseStudentEnrollments } = require('../../excelParser');
 
+// Configure multer for file uploads
+const uploadsDir = path.join(__dirname, '../../uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, uploadsDir);
+  },
+  filename: (req, file, cb) => {
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    cb(null, file.fieldname + '-' + uniqueSuffix + path.extname(file.originalname));
+  }
+});
+
+const upload = multer({
+  storage: storage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const allowedTypes = ['.xlsx', '.xls', '.csv'];
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (allowedTypes.includes(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Invalid file type. Only Excel files (.xlsx, .xls, .csv) are allowed.'));
+    }
+  }
+});
+
 /**
  * Upload students from Excel file
  * POST /api/students/upload
  * Requires: Admin authentication, multipart/form-data with 'file' field
  */
-router.post('/upload', authenticateToken, requireAdmin, async (req, res) => {
+router.post('/upload', authenticateToken, requireAdmin, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({

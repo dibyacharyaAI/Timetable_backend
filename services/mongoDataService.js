@@ -73,17 +73,15 @@ async function saveTimetableEntries(timetableData) {
 
 /**
  * Get timetable entries from database
+ * Supports all MongoDB query operators passed in filters
  */
 async function getTimetableEntries(filters = {}) {
   try {
     const Timetable = getTimetableModel();
-    const query = {};
 
-    if (filters.day) query.day = filters.day;
-    if (filters.courseCode) query.courseCode = filters.courseCode.toUpperCase();
-    if (filters.semester) query.semester = filters.semester;
-
-    const entries = await Timetable.find(query).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+    // Pass all filters directly to Mongoose query
+    // The filters are already properly formatted from the routes
+    const entries = await Timetable.find(filters).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
     return entries;
   } catch (error) {
     throw new Error(`Error fetching timetable: ${error.message}`);

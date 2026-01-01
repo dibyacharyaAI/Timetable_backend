@@ -1,16 +1,49 @@
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 const { authenticateToken, requireAdmin, optionalAuth } = require('../../middleware/auth');
 const { saveTimetableEntries, getTimetableEntries } = require('../../services/mongoDataService');
 const { parseTimetable } = require('../../excelParser');
 const { formatTimetableEntries } = require('../../utils/timeFormatter');
+
+// Configure multer for file uploads
+const uploadsDir = path.join(__dirname, '../../uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, uploadsDir);
+  },
+  filename: (req, file, cb) => {
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    cb(null, file.fieldname + '-' + uniqueSuffix + path.extname(file.originalname));
+  }
+});
+
+const upload = multer({
+  storage: storage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const allowedTypes = ['.xlsx', '.xls', '.csv'];
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (allowedTypes.includes(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Invalid file type. Only Excel files (.xlsx, .xls, .csv) are allowed.'));
+    }
+  }
+});
 
 /**
  * Upload timetable from Excel file
  * POST /api/timetable/upload
  * Requires: Admin authentication, multipart/form-data with 'file' field
  */
-router.post('/upload', authenticateToken, requireAdmin, async (req, res) => {
+router.post('/upload', authenticateToken, requireAdmin, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -192,44 +225,68 @@ router.post('/search', authenticateToken, requireAdmin, async (req, res) => {
 
     const filters = {};
 
-    if (schema && ['A', 'B'].includes(schema.toUpperCase())) {
-      filters.schema = schema.toUpperCase();
+    // Helper function to check if value is not empty
+    const isValidValue = (value) => {
+      return value !== null && value !== undefined && value !== '' && String(value).trim() !== '';
+    };
+
+    if (isValidValue(schema) && ['A', 'B'].includes(String(schema).toUpperCase())) {
+      filters.schema = String(schema).toUpperCase();
     }
 
-    if (day) {
+    if (isValidValue(day)) {
       if (Array.isArray(day)) {
-        filters.day = { $in: day.map(d => parseInt(d)) };
+        const validDays = day.filter(d => isValidValue(d)).map(d => parseInt(d));
+        if (validDays.length > 0) {
+          filters.day = { $in: validDays };
+        }
       } else {
-        filters.day = parseInt(day);
+        const dayNum = parseInt(day);
+        if (!isNaN(dayNum)) {
+          filters.day = dayNum;
+        }
       }
     }
 
-    if (courseCode) {
+    if (isValidValue(courseCode)) {
       if (Array.isArray(courseCode)) {
-        filters.courseCode = { $in: courseCode.map(c => c.toUpperCase()) };
+        const validCodes = courseCode.filter(c => isValidValue(c)).map(c => String(c).toUpperCase().trim());
+        if (validCodes.length > 0) {
+          filters.courseCode = { $in: validCodes };
+        }
       } else {
-        filters.courseCode = courseCode.toUpperCase();
+        filters.courseCode = String(courseCode).toUpperCase().trim();
       }
     }
 
-    if (instructor) {
-      filters.instructor = { $regex: instructor, $options: 'i' };
+    if (isValidValue(instructor)) {
+      const instructorStr = String(instructor).trim();
+      // Escape special regex characters
+      const escapedInstructor = instructorStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filters.instructor = { $regex: escapedInstructor, $options: 'i' };
     }
 
-    if (room) {
-      filters.room = { $regex: room, $options: 'i' };
+    if (isValidValue(room)) {
+      const roomStr = String(room).trim();
+      // Escape special regex characters
+      const escapedRoom = roomStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filters.room = { $regex: escapedRoom, $options: 'i' };
     }
 
-    if (semester) {
-      filters.semester = semester;
+    if (isValidValue(semester)) {
+      filters.semester = String(semester).trim();
     }
 
     // Time range filter (e.g., find classes between 9 AM and 12 PM)
     if (timeRange && timeRange.startHour !== undefined && timeRange.endHour !== undefined) {
-      filters['time.start.hour'] = {
-        $gte: parseInt(timeRange.startHour),
-        $lte: parseInt(timeRange.endHour)
-      };
+      const startHour = parseInt(timeRange.startHour);
+      const endHour = parseInt(timeRange.endHour);
+      if (!isNaN(startHour) && !isNaN(endHour)) {
+        filters['time.start.hour'] = {
+          $gte: startHour,
+          $lte: endHour
+        };
+      }
     }
 
     const entries = await getTimetableEntries(filters);
