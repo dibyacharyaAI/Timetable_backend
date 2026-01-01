@@ -10,6 +10,8 @@
     "api:dev": "nodemon api/server.js",
     "migrate:schema": "node scripts/migrateDatabaseAddSchema.js",
     "reimport:schema-b": "node scripts/reimportSchemaB.js",
+    "import:schema-b": "node scripts/directImportSchemaB.js",
+    "verify:timetable": "node scripts/verifyTimetableData.js",
     "setup:dev-data": "node scripts/setupDevelopmentData.js",
     "import:timetable": "node scripts/importTimetableFromExcel.js",
     "import:students:csv": "node scripts/importStudentsFromCsv.js",
