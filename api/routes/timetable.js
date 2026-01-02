@@ -6,7 +6,12 @@ const fs = require('fs');
 const { authenticateToken, requireAdmin, optionalAuth } = require('../../middleware/auth');
 const { saveTimetableEntries, getTimetableEntries } = require('../../services/mongoDataService');
 const { parseTimetable } = require('../../excelParser');
-const { formatTimetableEntries } = require('../../utils/timeFormatter');
+const { 
+  formatTimetableEntries, 
+  organizeDaily, 
+  organizeWeekly, 
+  organizeMonthly 
+} = require('../../utils/timeFormatter');
 
 // Configure multer for file uploads
 const uploadsDir = path.join(__dirname, '../../uploads');
@@ -148,7 +153,7 @@ router.post('/', authenticateToken, requireAdmin, async (req, res) => {
 /**
  * Get timetable entries
  * GET /api/timetable
- * Optional: Query params: day, courseCode, semester, schema
+ * Optional: Query params: day, courseCode, semester, schema, view (daily|weekly|monthly)
  */
 router.get('/', optionalAuth, async (req, res) => {
   try {
@@ -162,11 +167,32 @@ router.get('/', optionalAuth, async (req, res) => {
 
     const entries = await getTimetableEntries(filters);
     const formattedEntries = formatTimetableEntries(entries);
+    
+    // Support different view types
+    const view = req.query.view ? req.query.view.toLowerCase() : 'flat';
+    
+    let responseData;
+    switch (view) {
+      case 'daily':
+        responseData = organizeDaily(formattedEntries, filters.day || null);
+        break;
+      case 'weekly':
+        responseData = organizeWeekly(formattedEntries);
+        break;
+      case 'monthly':
+        const weeks = req.query.weeks ? parseInt(req.query.weeks) : 4;
+        responseData = organizeMonthly(formattedEntries, weeks);
+        break;
+      default:
+        // Default: flat array (backward compatible)
+        responseData = formattedEntries;
+    }
 
     res.json({
       success: true,
+      view: view === 'flat' ? undefined : view,
       count: formattedEntries.length,
-      data: formattedEntries
+      data: responseData
     });
   } catch (error) {
     res.status(500).json({
@@ -180,6 +206,7 @@ router.get('/', optionalAuth, async (req, res) => {
 /**
  * Get timetable by day
  * GET /api/timetable/day/:day
+ * Optional: Query param: schema, view (flat|daily)
  */
 router.get('/day/:day', optionalAuth, async (req, res) => {
   try {
@@ -198,12 +225,24 @@ router.get('/day/:day', optionalAuth, async (req, res) => {
 
     const entries = await getTimetableEntries(filters);
     const formattedEntries = formatTimetableEntries(entries);
+    
+    const view = req.query.view ? req.query.view.toLowerCase() : 'flat';
+    let responseData;
+    
+    if (view === 'daily') {
+      responseData = organizeDaily(formattedEntries, day);
+    } else {
+      // Default: flat array (backward compatible)
+      responseData = formattedEntries;
+    }
 
     res.json({
       success: true,
       day,
+      dayName: responseData.dayName || (view === 'daily' ? responseData.dayName : undefined),
+      view: view === 'flat' ? undefined : view,
       count: formattedEntries.length,
-      data: formattedEntries
+      data: responseData
     });
   } catch (error) {
     res.status(500).json({

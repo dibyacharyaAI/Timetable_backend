@@ -111,6 +111,136 @@ function formatTimetableEntries(entries) {
   return entries.map(entry => addFormattedTimeFields(entry));
 }
 
+/**
+ * Organize timetable entries by day (for weekly view)
+ * @param {Array} entries - Array of formatted timetable entries
+ * @returns {Object} Entries organized by day (1-7)
+ */
+function organizeByDay(entries) {
+  if (!Array.isArray(entries)) return {};
+  
+  const organized = {};
+  
+  // Initialize all days
+  for (let day = 1; day <= 7; day++) {
+    organized[day] = {
+      day,
+      dayName: getDayName(day),
+      dayShort: getShortDayName(day),
+      entries: []
+    };
+  }
+  
+  // Group entries by day
+  entries.forEach(entry => {
+    const day = entry.day;
+    if (day >= 1 && day <= 7) {
+      organized[day].entries.push(entry);
+    }
+  });
+  
+  // Sort entries by time within each day
+  for (let day = 1; day <= 7; day++) {
+    organized[day].entries.sort((a, b) => {
+      const timeA = (a.time?.start?.hour || 0) * 60 + (a.time?.start?.minute || 0);
+      const timeB = (b.time?.start?.hour || 0) * 60 + (b.time?.start?.minute || 0);
+      return timeA - timeB;
+    });
+  }
+  
+  return organized;
+}
+
+/**
+ * Organize timetable entries for daily view (single day)
+ * @param {Array} entries - Array of formatted timetable entries
+ * @param {Number} day - Day number (1-7), optional
+ * @returns {Object} Daily view structure
+ */
+function organizeDaily(entries, day = null) {
+  if (!Array.isArray(entries)) return { day: null, dayName: null, entries: [] };
+  
+  let filteredEntries = entries;
+  
+  // Filter by day if specified
+  if (day !== null && day >= 1 && day <= 7) {
+    filteredEntries = entries.filter(entry => entry.day === day);
+  }
+  
+  // Sort by time
+  const sortedEntries = filteredEntries.sort((a, b) => {
+    const timeA = (a.time?.start?.hour || 0) * 60 + (a.time?.start?.minute || 0);
+    const timeB = (b.time?.start?.hour || 0) * 60 + (b.time?.start?.minute || 0);
+    return timeA - timeB;
+  });
+  
+  const resultDay = day || (sortedEntries.length > 0 ? sortedEntries[0].day : null);
+  
+  return {
+    day: resultDay,
+    dayName: resultDay ? getDayName(resultDay) : null,
+    dayShort: resultDay ? getShortDayName(resultDay) : null,
+    count: sortedEntries.length,
+    entries: sortedEntries
+  };
+}
+
+/**
+ * Organize timetable entries for weekly view (all 7 days)
+ * @param {Array} entries - Array of formatted timetable entries
+ * @returns {Object} Weekly view structure
+ */
+function organizeWeekly(entries) {
+  if (!Array.isArray(entries)) return { days: {}, totalEntries: 0 };
+  
+  const days = organizeByDay(entries);
+  const totalEntries = entries.length;
+  
+  return {
+    view: 'weekly',
+    totalEntries,
+    days: {
+      1: days[1],
+      2: days[2],
+      3: days[3],
+      4: days[4],
+      5: days[5],
+      6: days[6],
+      7: days[7]
+    }
+  };
+}
+
+/**
+ * Organize timetable entries for monthly view (grouped by week)
+ * Note: Since timetable is recurring weekly, monthly view shows weeks
+ * @param {Array} entries - Array of formatted timetable entries
+ * @param {Number} weeks - Number of weeks to show (default: 4)
+ * @returns {Object} Monthly view structure
+ */
+function organizeMonthly(entries, weeks = 4) {
+  if (!Array.isArray(entries)) return { weeks: [], totalEntries: 0 };
+  
+  const weeklyData = organizeWeekly(entries);
+  const weeksArray = [];
+  
+  // Since timetable is recurring weekly, we repeat the same week structure
+  for (let week = 1; week <= weeks; week++) {
+    weeksArray.push({
+      week,
+      weekLabel: `Week ${week}`,
+      days: { ...weeklyData.days }
+    });
+  }
+  
+  return {
+    view: 'monthly',
+    totalEntries: entries.length,
+    weeks: weeksArray,
+    weeksCount: weeks
+  };
+}
+
 module.exports = {
   formatTime,
   formatTimeRange,
@@ -118,5 +248,9 @@ module.exports = {
   getShortDayName,
   addFormattedTimeFields,
   formatTimetableEntries,
-  getTimePeriod
+  getTimePeriod,
+  organizeByDay,
+  organizeDaily,
+  organizeWeekly,
+  organizeMonthly
 };
