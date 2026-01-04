@@ -240,12 +240,22 @@ router.get('/my-timetable', authenticateToken, async (req, res) => {
       $or: orConditions
     }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
 
-    const formattedEntries = formatTimetableEntries(timetableEntries);
+    // Detect and handle conflicts
+    const { detectConflicts, removeConflicts } = require('../../utils/conflictDetector');
+    const conflicts = detectConflicts(timetableEntries);
+    const conflictFreeEntries = removeConflicts(timetableEntries, conflicts);
+
+    const formattedEntries = formatTimetableEntries(conflictFreeEntries);
 
     res.json({
       success: true,
       count: formattedEntries.length,
-      data: formattedEntries
+      data: formattedEntries,
+      conflicts: conflicts.length > 0 ? {
+        count: conflicts.length,
+        details: conflicts,
+        warning: 'Some classes were removed due to scheduling conflicts'
+      } : undefined
     });
   } catch (error) {
     res.status(500).json({
@@ -318,6 +328,10 @@ router.get('/availability/:teacherId', authenticateToken, requireAdmin, async (r
       $or: orConditions
     }).sort({ schema: 1, day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
 
+    // Detect conflicts for this teacher
+    const { detectConflicts } = require('../../utils/conflictDetector');
+    const conflicts = detectConflicts(schedule);
+
     // Calculate free slots (working hours: 8 AM - 6 PM, Monday-Friday)
     const freeSlots = calculateFreeSlots(schedule);
     const formattedSchedule = formatTimetableEntries(schedule);
@@ -332,10 +346,16 @@ router.get('/availability/:teacherId', authenticateToken, requireAdmin, async (r
       schemas: [...new Set(assignments.map(a => a.schema))],
       currentSchedule: formattedSchedule,
       freeSlots,
+      conflicts: conflicts.length > 0 ? {
+        count: conflicts.length,
+        details: conflicts,
+        warning: 'This teacher has scheduling conflicts!'
+      } : undefined,
       statistics: {
         totalClasses: schedule.length,
         schemasTeaching: [...new Set(schedule.map(s => s.schema))],
-        coursesTeaching: [...new Set(schedule.map(s => s.courseCode))]
+        coursesTeaching: [...new Set(schedule.map(s => s.courseCode))],
+        conflictCount: conflicts.length
       }
     });
   } catch (error) {
@@ -423,6 +443,50 @@ function calculateFreeSlots(schedule) {
 
   return freeSlots;
 }
+
+/**
+ * Check for scheduling conflicts across all teachers (Admin only)
+ * GET /api/teachers/conflicts
+ */
+router.get('/conflicts', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const { getTeacherAssignmentModel } = require('../../models/TeacherAssignment');
+    const TeacherAssignment = getTeacherAssignmentModel();
+    const Timetable = getTimetableModel();
+    const { checkAllTeacherConflicts } = require('../../utils/conflictDetector');
+
+    // Get all timetable entries
+    const allEntries = await Timetable.find({}).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+    
+    // Get all teacher assignments
+    const allAssignments = await TeacherAssignment.find({ isActive: true });
+
+    // Check for conflicts
+    const teacherConflicts = await checkAllTeacherConflicts(allEntries, allAssignments);
+
+    const totalConflicts = Object.values(teacherConflicts).reduce((sum, tc) => sum + tc.conflictCount, 0);
+    const teachersWithConflicts = Object.keys(teacherConflicts).length;
+
+    res.json({
+      success: true,
+      summary: {
+        totalConflicts,
+        teachersWithConflicts,
+        totalTeachers: allAssignments.length > 0 ? new Set(allAssignments.map(a => a.teacher.toString())).size : 0
+      },
+      conflicts: teacherConflicts,
+      message: teachersWithConflicts > 0 
+        ? `Found ${totalConflicts} conflicts affecting ${teachersWithConflicts} teacher(s)`
+        : 'No scheduling conflicts found'
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Error checking conflicts',
+      error: error.message
+    });
+  }
+});
 
 /**
  * Get all teachers with their assignments (Admin only)

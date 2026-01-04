@@ -26,24 +26,30 @@ async function saveTimetableEntries(timetableData) {
           continue;
         }
         
+        // Normalize course code: uppercase, trim, remove extra spaces
+        const normalizedCourseCode = String(entry.courseCode || '')
+          .toUpperCase()
+          .trim()
+          .replace(/\s+/g, ' ');
+
         // Check if entry already exists (same day, time, course, and schema)
         const existing = await Timetable.findOne({
           day: entry.day,
           'time.start.hour': entry.time.start.hour,
           'time.start.minute': entry.time.start.minute,
-          courseCode: entry.courseCode.toUpperCase(),
+          courseCode: normalizedCourseCode,
           schema: entry.schema || 'A' // Include schema in duplicate check
         });
 
         if (existing) {
           // Update existing entry (merge room, instructor if new values provided)
           await Timetable.findByIdAndUpdate(existing._id, {
-            courseCode: entry.courseCode.toUpperCase(),
-            courseName: entry.courseName || existing.courseName,
-            room: entry.room || existing.room,
-            instructor: entry.instructor || existing.instructor,
-            semester: entry.semester || existing.semester,
-            schema: entry.schema || existing.schema || 'A',
+            courseCode: normalizedCourseCode,
+            courseName: (entry.courseName || existing.courseName || '').trim(),
+            room: (entry.room || existing.room || '').trim(),
+            instructor: (entry.instructor || existing.instructor || '').trim(),
+            semester: (entry.semester || existing.semester || 'SPRING-2026').trim(),
+            schema: (entry.schema || existing.schema || 'A').toUpperCase(),
             time: entry.time,
             updatedAt: new Date()
           });
@@ -51,8 +57,12 @@ async function saveTimetableEntries(timetableData) {
           // Create new entry
           await Timetable.create({
             ...entry,
-            courseCode: entry.courseCode.toUpperCase(),
-            schema: entry.schema || 'A' // Ensure schema is set
+            courseCode: normalizedCourseCode,
+            courseName: (entry.courseName || '').trim(),
+            room: (entry.room || '').trim(),
+            instructor: (entry.instructor || '').trim(),
+            semester: (entry.semester || 'SPRING-2026').trim(),
+            schema: (entry.schema || 'A').toUpperCase()
           });
         }
         results.saved++;
@@ -304,11 +314,13 @@ async function getStudentTimetable(studentEmail) {
 
 /**
  * Get teacher timetable (classes they teach)
+ * Uses TeacherAssignment model to get assigned courses
  */
 async function getTeacherTimetable(teacherEmail) {
   try {
     const Student = getStudentModel();
-    const Enrollment = getEnrollmentModel();
+    const { getTeacherAssignmentModel } = require('../models/TeacherAssignment');
+    const TeacherAssignment = getTeacherAssignmentModel();
     const Timetable = getTimetableModel();
 
     // Find teacher
@@ -320,38 +332,55 @@ async function getTeacherTimetable(teacherEmail) {
       throw new Error('Teacher not found');
     }
 
-    // Get enrollments (courses teacher is assigned to)
-    const enrollments = await Enrollment.find({
-      student: teacher._id,
+    // Get teacher's assigned courses using TeacherAssignment (not Enrollment!)
+    const assignments = await TeacherAssignment.find({
+      teacher: teacher._id,
       isActive: true
     });
 
-    if (enrollments.length === 0) {
+    if (assignments.length === 0) {
       return {
         teacher: {
           name: teacher.name,
           email: teacher.email,
           studentId: teacher.studentId
         },
-        timetable: []
+        timetable: [],
+        teachingCourses: [],
+        conflicts: []
       };
     }
 
-    // Get course codes (deduplicate in case of multiple enrollments for same course)
-    const courseCodes = [...new Set(enrollments.map(e => e.courseCode))];
+    // Group courses by schema
+    const coursesBySchema = {};
+    assignments.forEach(assignment => {
+      if (!coursesBySchema[assignment.schema]) {
+        coursesBySchema[assignment.schema] = [];
+      }
+      coursesBySchema[assignment.schema].push(assignment.courseCode);
+    });
+
+    // Build OR query for each schema-course combination
+    const orConditions = [];
+    Object.entries(coursesBySchema).forEach(([schema, courses]) => {
+      orConditions.push({
+        schema,
+        courseCode: { $in: courses }
+      });
+    });
 
     // Get timetable entries for courses teacher teaches (only weekdays: Monday-Friday, day 1-5)
     const timetableEntries = await Timetable.find({
-      courseCode: { $in: courseCodes },
+      $or: orConditions,
       day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
     }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 });
 
-    // Step 1: Deduplicate entries: same day, same time, same course (in case of duplicate DB entries)
+    // Step 1: Deduplicate entries: same day, same time, same course, same schema
     const uniqueEntries = [];
     const seenCourseKeys = new Set();
     
     for (const entry of timetableEntries) {
-      const courseKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}-${entry.courseCode}`;
+      const courseKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}-${entry.courseCode}-${entry.schema}`;
       if (!seenCourseKeys.has(courseKey)) {
         seenCourseKeys.add(courseKey);
         uniqueEntries.push(entry);
@@ -359,23 +388,30 @@ async function getTeacherTimetable(teacherEmail) {
     }
 
     // Step 2: Handle time conflicts - a teacher cannot teach multiple courses at the same time
-    // If multiple courses are scheduled at the same time slot, keep only the first one
+    // Check conflicts by day, time, and schema (same teacher can teach different schemas at same time)
     const conflictFreeEntries = [];
-    const timeSlotMap = new Map(); // Key: day-time, Value: entry
+    const timeSlotMap = new Map(); // Key: day-time-schema, Value: entry
     
     const conflicts = []; // Track conflicts for logging
     
     for (const entry of uniqueEntries) {
-      const timeSlotKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}`;
+      // Create time slot key including schema (teachers can teach different schemas at same time)
+      const timeSlotKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}-${entry.schema}`;
       
       if (timeSlotMap.has(timeSlotKey)) {
-        // Conflict detected - teacher teaching multiple courses at same time
+        // Conflict detected - teacher teaching multiple courses at same time in same schema
         const existingEntry = timeSlotMap.get(timeSlotKey);
         conflicts.push({
           day: entry.day,
-          time: `${entry.time.start.hour}:${String(entry.time.start.minute).padStart(2, '0')}`,
+          dayName: ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][entry.day],
+          time: `${String(entry.time.start.hour).padStart(2, '0')}:${String(entry.time.start.minute).padStart(2, '0')}`,
+          schema: entry.schema,
           course1: existingEntry.courseCode,
-          course2: entry.courseCode
+          course1Name: existingEntry.courseName,
+          course2: entry.courseCode,
+          course2Name: entry.courseName,
+          room1: existingEntry.room,
+          room2: entry.room
         });
         // Keep the first one (already in map), skip this one
         continue;
@@ -388,11 +424,13 @@ async function getTeacherTimetable(teacherEmail) {
 
     // Log conflicts if any (for debugging/admin awareness)
     if (conflicts.length > 0) {
-      console.warn(`⚠ Time conflicts detected for teacher ${teacherEmail}:`);
+      console.warn(`⚠ Time conflicts detected for teacher ${teacherEmail} (${teacher.name}):`);
       conflicts.forEach(conflict => {
-        console.warn(`  Day ${conflict.day} at ${conflict.time}: ${conflict.course1} vs ${conflict.course2} (keeping ${conflict.course1})`);
+        console.warn(`  ${conflict.dayName} at ${conflict.time} (Schema ${conflict.schema}): ${conflict.course1} vs ${conflict.course2}`);
       });
     }
+
+    const allCourseCodes = [...new Set(assignments.map(a => a.courseCode))];
 
     return {
       teacher: {
@@ -401,7 +439,8 @@ async function getTeacherTimetable(teacherEmail) {
         studentId: teacher.studentId
       },
       timetable: conflictFreeEntries,
-      teachingCourses: courseCodes,
+      teachingCourses: allCourseCodes,
+      schemas: [...new Set(assignments.map(a => a.schema))],
       conflicts: conflicts.length > 0 ? conflicts : undefined // Include conflicts info if any
     };
   } catch (error) {
