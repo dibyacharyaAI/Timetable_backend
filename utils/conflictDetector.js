@@ -29,10 +29,18 @@ function detectConflicts(entries, teacherEmail = null) {
   const timeSlotMap = new Map(); // Key: timeSlotKey, Value: array of entries
   
   entries.forEach((entry, index) => {
-    const day = entry.day;
-    const hour = entry.time?.start?.hour;
-    const minute = entry.time?.start?.minute;
-    const schema = entry.schema;
+    // Convert Mongoose document to plain object if needed
+    let plainEntry = entry;
+    if (entry && typeof entry.toObject === 'function') {
+      plainEntry = entry.toObject();
+    }
+    
+    if (!plainEntry) return; // Skip null/undefined entries
+    
+    const day = plainEntry.day;
+    const hour = plainEntry.time?.start?.hour;
+    const minute = plainEntry.time?.start?.minute;
+    const schema = plainEntry.schema;
     
     if (day === undefined || hour === undefined || minute === undefined || !schema) {
       return; // Skip invalid entries
@@ -42,15 +50,15 @@ function detectConflicts(entries, teacherEmail = null) {
     
     if (!timeSlotMap.has(timeSlotKey)) {
       // First entry for this time slot
-      timeSlotMap.set(timeSlotKey, [entry]);
+      timeSlotMap.set(timeSlotKey, [plainEntry]);
     } else {
       // Additional entry for this time slot - check if it's a different course
       const existingEntries = timeSlotMap.get(timeSlotKey);
-      const isDifferentCourse = !existingEntries.some(e => e.courseCode === entry.courseCode);
+      const isDifferentCourse = !existingEntries.some(e => e.courseCode === plainEntry.courseCode);
       
       if (isDifferentCourse) {
         // Add to the list for this time slot
-        existingEntries.push(entry);
+        existingEntries.push(plainEntry);
       }
     }
   });
@@ -96,7 +104,13 @@ function removeConflicts(entries, conflicts = null) {
   }
   
   if (conflicts.length === 0) {
-    return entries; // No conflicts
+    // Convert to plain objects if needed (handle Mongoose documents)
+    return entries.map(entry => {
+      if (entry && typeof entry.toObject === 'function') {
+        return entry.toObject();
+      }
+      return entry;
+    });
   }
   
   // Create a set of conflict keys to identify which entries to remove
@@ -111,13 +125,21 @@ function removeConflicts(entries, conflicts = null) {
   const conflictFreeEntries = [];
   
   entries.forEach(entry => {
-    const day = entry.day;
-    const hour = entry.time?.start?.hour;
-    const minute = entry.time?.start?.minute;
-    const schema = entry.schema;
+    // Convert Mongoose document to plain object if needed
+    let plainEntry = entry;
+    if (entry && typeof entry.toObject === 'function') {
+      plainEntry = entry.toObject();
+    }
+    
+    if (!plainEntry) return; // Skip null/undefined entries
+    
+    const day = plainEntry.day;
+    const hour = plainEntry.time?.start?.hour;
+    const minute = plainEntry.time?.start?.minute;
+    const schema = plainEntry.schema;
     
     if (day === undefined || hour === undefined || minute === undefined || !schema) {
-      conflictFreeEntries.push(entry); // Keep invalid entries (they'll be filtered elsewhere)
+      conflictFreeEntries.push(plainEntry); // Keep invalid entries (they'll be filtered elsewhere)
       return;
     }
     
@@ -128,12 +150,12 @@ function removeConflicts(entries, conflicts = null) {
       if (!seenSlots.has(timeSlotKey)) {
         // First entry for this slot - keep it
         seenSlots.add(timeSlotKey);
-        conflictFreeEntries.push(entry);
+        conflictFreeEntries.push(plainEntry);
       }
       // Subsequent entries for this slot - skip them
     } else {
       // No conflict - keep entry
-      conflictFreeEntries.push(entry);
+      conflictFreeEntries.push(plainEntry);
     }
   });
   

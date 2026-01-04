@@ -238,7 +238,7 @@ router.get('/my-timetable', authenticateToken, async (req, res) => {
 
     const timetableEntries = await Timetable.find({
       $or: orConditions
-    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 }).lean();
 
     // Detect and handle conflicts
     const { detectConflicts, removeConflicts } = require('../../utils/conflictDetector');

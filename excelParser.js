@@ -105,8 +105,9 @@ async function parseTimetable(sheetName = null, schema = 'A') {
     // Find column indices for important fields
     const dayIndex = findColumnIndex(headers, ['day', 'days', 'weekday']);
     const timeIndex = findColumnIndex(headers, ['time', 'time slot', 'schedule']);
-    const courseCodeIndex = findColumnIndex(headers, ['course code', 'code', 'course id']);
-    const courseNameIndex = findColumnIndex(headers, ['course name', 'course', 'subject']);
+    // Look for course code in multiple possible column names (including "subject code")
+    const courseCodeIndex = findColumnIndex(headers, ['course code', 'code', 'course id', 'subject code', 'subject code', 'course code/subject code']);
+    const courseNameIndex = findColumnIndex(headers, ['course name', 'course', 'subject', 'subject name']);
     const roomIndex = findColumnIndex(headers, ['room', 'classroom', 'venue']);
     const instructorIndex = findColumnIndex(headers, ['instructor', 'teacher', 'faculty']);
 
@@ -121,17 +122,31 @@ async function parseTimetable(sheetName = null, schema = 'A') {
 
       const day = dayIndex >= 0 ? parseDay(row[dayIndex]) : null;
       const time = timeIndex >= 0 ? parseTime(row[timeIndex]) : null;
-      const courseCode = courseCodeIndex >= 0 ? String(row[courseCodeIndex] || '').trim() : '';
+      let courseCode = courseCodeIndex >= 0 ? String(row[courseCodeIndex] || '').trim() : '';
       const courseName = courseNameIndex >= 0 ? String(row[courseNameIndex] || '').trim() : '';
       const room = roomIndex >= 0 ? String(row[roomIndex] || '').trim() : '';
       const instructor = instructorIndex >= 0 ? String(row[instructorIndex] || '').trim() : '';
+
+      // Normalize course code: uppercase, remove extra spaces
+      if (courseCode) {
+        courseCode = courseCode.toUpperCase().trim().replace(/\s+/g, ' ');
+      }
+
+      // If courseCode is empty but courseName exists, try to extract code from name
+      // (e.g., "CS101 - Introduction to Computer Science" -> "CS101")
+      if (!courseCode && courseName) {
+        const codeMatch = courseName.match(/^([A-Z]{2,4}\d{3,4})/i);
+        if (codeMatch) {
+          courseCode = codeMatch[1].toUpperCase();
+        }
+      }
 
       // Only add if we have essential data
       if (day && time && (courseCode || courseName)) {
         timetable.push({
           day,
           time,
-          courseCode,
+          courseCode: courseCode || courseName, // Use courseName as fallback if no code
           courseName,
           room,
           instructor,
