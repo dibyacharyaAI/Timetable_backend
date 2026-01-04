@@ -458,8 +458,8 @@ router.get('/conflicts', authenticateToken, requireAdmin, async (req, res) => {
     // Get all timetable entries
     const allEntries = await Timetable.find({}).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
     
-    // Get all teacher assignments
-    const allAssignments = await TeacherAssignment.find({ isActive: true });
+    // Get all teacher assignments (convert to plain objects to avoid Mongoose document issues)
+    const allAssignments = await TeacherAssignment.find({ isActive: true }).lean();
 
     // Check for conflicts
     const teacherConflicts = await checkAllTeacherConflicts(allEntries, allAssignments);
@@ -467,12 +467,21 @@ router.get('/conflicts', authenticateToken, requireAdmin, async (req, res) => {
     const totalConflicts = Object.values(teacherConflicts).reduce((sum, tc) => sum + tc.conflictCount, 0);
     const teachersWithConflicts = Object.keys(teacherConflicts).length;
 
+    // Calculate unique teachers safely
+    const uniqueTeacherIds = new Set();
+    allAssignments.forEach(a => {
+      if (a.teacher) {
+        const teacherId = a.teacher._id ? a.teacher._id.toString() : a.teacher.toString();
+        uniqueTeacherIds.add(teacherId);
+      }
+    });
+
     res.json({
       success: true,
       summary: {
         totalConflicts,
         teachersWithConflicts,
-        totalTeachers: allAssignments.length > 0 ? new Set(allAssignments.map(a => a.teacher.toString())).size : 0
+        totalTeachers: uniqueTeacherIds.size
       },
       conflicts: teacherConflicts,
       message: teachersWithConflicts > 0 

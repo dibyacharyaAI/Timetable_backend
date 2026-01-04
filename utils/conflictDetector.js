@@ -175,7 +175,19 @@ async function checkAllTeacherConflicts(allEntries, allAssignments) {
   // Group assignments by teacher
   const assignmentsByTeacher = {};
   allAssignments.forEach(assignment => {
-    const teacherId = assignment.teacher.toString();
+    // Handle both populated and unpopulated teacher references
+    let teacherId;
+    if (assignment.teacher) {
+      // If teacher is populated (object), get _id
+      // If teacher is ObjectId, convert to string
+      teacherId = assignment.teacher._id 
+        ? assignment.teacher._id.toString() 
+        : assignment.teacher.toString();
+    } else {
+      // Skip if teacher is undefined
+      return;
+    }
+    
     if (!assignmentsByTeacher[teacherId]) {
       assignmentsByTeacher[teacherId] = [];
     }
@@ -184,20 +196,26 @@ async function checkAllTeacherConflicts(allEntries, allAssignments) {
   
   // Check conflicts for each teacher
   for (const [teacherId, assignments] of Object.entries(assignmentsByTeacher)) {
-    const teacher = await Student.findById(teacherId);
-    if (!teacher || teacher.role !== 'teacher') continue;
-    
-    const conflicts = detectTeacherConflicts(allEntries, teacher.email, assignments);
-    if (conflicts.length > 0) {
-      teacherConflicts[teacher.email] = {
-        teacher: {
-          name: teacher.name,
-          email: teacher.email,
-          id: teacher._id
-        },
-        conflicts,
-        conflictCount: conflicts.length
-      };
+    try {
+      const teacher = await Student.findById(teacherId);
+      if (!teacher || teacher.role !== 'teacher') continue;
+      
+      const conflicts = detectTeacherConflicts(allEntries, teacher.email, assignments);
+      if (conflicts.length > 0) {
+        teacherConflicts[teacher.email] = {
+          teacher: {
+            name: teacher.name,
+            email: teacher.email,
+            id: teacher._id
+          },
+          conflicts,
+          conflictCount: conflicts.length
+        };
+      }
+    } catch (error) {
+      // Skip if teacher lookup fails
+      console.warn(`Error checking conflicts for teacher ${teacherId}: ${error.message}`);
+      continue;
     }
   }
   
