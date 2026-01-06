@@ -16,7 +16,9 @@ const upload = multer({ dest: 'uploads/' });
  * Upload teacher-course mapping
  * POST /api/teachers/upload-assignments
  * Requires: Admin authentication, CSV file
- * CSV Format: email, courseCode, schema
+ * CSV Format (recommended): email, courseCode, schema, section, semester
+ * - section  (optional but strongly recommended): e.g. B4, B7, A1
+ * - semester (optional): defaults to SPRING-2026
  */
 router.post('/upload-assignments', authenticateToken, requireAdmin, upload.single('file'), async (req, res) => {
   try {
@@ -34,16 +36,20 @@ router.post('/upload-assignments', authenticateToken, requireAdmin, upload.singl
     fs.createReadStream(req.file.path)
       .pipe(csv())
       .on('data', (row) => {
-        // Expected columns: email, courseCode, schema
+        // Expected columns: email, courseCode, schema, section?, semester?
         const email = row.email || row.Email;
         const courseCode = row.courseCode || row.CourseCode || row['Course Code'];
         const schema = row.schema || row.Schema;
+        const section = row.section || row.Section;
+        const semester = row.semester || row.Semester;
 
         if (email && courseCode && schema) {
           assignments.push({
             email: email.toLowerCase().trim(),
             courseCode: courseCode.toUpperCase().trim(),
-            schema: schema.toUpperCase().trim()
+            schema: schema.toUpperCase().trim(),
+            section: section ? String(section).trim().toUpperCase() : null,
+            semester: semester ? String(semester).trim() : 'SPRING-2026'
           });
         }
       })
@@ -81,12 +87,16 @@ router.post('/upload-assignments', authenticateToken, requireAdmin, upload.singl
                 {
                   teacher: teacher._id,
                   courseCode: assignment.courseCode,
-                  schema: assignment.schema
+                  schema: assignment.schema,
+                  section: assignment.section || null,
+                  semester: assignment.semester || 'SPRING-2026'
                 },
                 {
                   teacher: teacher._id,
                   courseCode: assignment.courseCode,
                   schema: assignment.schema,
+                  section: assignment.section || null,
+                  semester: assignment.semester || 'SPRING-2026',
                   isActive: true
                 },
                 { upsert: true, new: true }

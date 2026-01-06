@@ -411,12 +411,21 @@ async function getTeacherTimetable(teacherEmail) {
 
     // Build OR query for each schema-course-section combination
     // Teachers teach specific sections of courses
-    const orConditions = assignments.map(assignment => ({
-      schema: assignment.schema,
-      courseCode: assignment.courseCode,
-      section: assignment.section || null, // Handle legacy assignments without section
-      day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
-    }));
+    const orConditions = assignments.map(assignment => {
+      const base = {
+        schema: assignment.schema,
+        courseCode: assignment.courseCode,
+        day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
+      };
+
+      // If section information is present in the assignment, use it for exact matching.
+      // For legacy assignments without section, fall back to "any section" for that course+schema.
+      if (assignment.section) {
+        base.section = assignment.section;
+      }
+
+      return base;
+    });
 
     // Get timetable entries for courses teacher teaches
     const timetableEntries = await Timetable.find({

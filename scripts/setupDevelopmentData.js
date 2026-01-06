@@ -190,7 +190,9 @@ async function importTeacherAssignments() {
         assignments.push({
           email: row.email.toLowerCase().trim(),
           courseCode: row.courseCode.toUpperCase().trim(),
-          schema: row.schema.toUpperCase().trim()
+          schema: row.schema.toUpperCase().trim(),
+          section: row.section ? String(row.section).trim().toUpperCase() : null,
+          semester: row.semester ? String(row.semester).trim() : 'SPRING-2026'
         });
       })
       .on('end', async () => {
@@ -213,7 +215,9 @@ async function importTeacherAssignments() {
             const existing = await TeacherAssignment.findOne({
               teacher: teacher._id,
               courseCode: assignment.courseCode,
-              schema: assignment.schema
+              schema: assignment.schema,
+              section: assignment.section || null,
+              semester: assignment.semester || 'SPRING-2026'
             });
 
             if (existing) {
@@ -224,6 +228,8 @@ async function importTeacherAssignments() {
                 teacher: teacher._id,
                 courseCode: assignment.courseCode,
                 schema: assignment.schema,
+                section: assignment.section || null,
+                semester: assignment.semester || 'SPRING-2026',
                 isActive: true
               });
               console.log(`   ✓ Assigned: ${assignment.email} -> ${assignment.courseCode} (Schema ${assignment.schema})`);

@@ -18,7 +18,9 @@
     "import:students:csv": "node scripts/importStudentsFromCsv.js",
     "clean:weekends": "node scripts/cleanWeekendEntries.js",
     "check:duplicates": "node scripts/checkDuplicates.js",
-    "check:conflicts": "node scripts/checkEnrollmentConflicts.js"
+    "check:conflicts": "node scripts/checkEnrollmentConflicts.js",
+    "check:user": "node scripts/checkUserClasses.js",
+    "check:onboarding": "node scripts/checkOnboardingStatus.js"
   },
   "keywords": [
     "timetable",
