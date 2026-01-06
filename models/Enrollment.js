@@ -18,6 +18,12 @@ const enrollmentSchema = new mongoose.Schema({
     uppercase: true,
     index: true
   },
+  section: {
+    type: String,
+    trim: true,
+    index: true,
+    comment: 'Section identifier (e.g., B1, B2, A1, A2) - students belong to specific sections'
+  },
   semester: {
     type: String,
     trim: true,
@@ -36,7 +42,8 @@ const enrollmentSchema = new mongoose.Schema({
 });
 
 // Compound index to prevent duplicate enrollments
-enrollmentSchema.index({ student: 1, courseCode: 1, semester: 1 }, { unique: true });
+// Students can be enrolled in multiple courses but only one section per semester
+enrollmentSchema.index({ student: 1, courseCode: 1, semester: 1, section: 1 }, { unique: true });
 
 /**
  * Get enrollment model

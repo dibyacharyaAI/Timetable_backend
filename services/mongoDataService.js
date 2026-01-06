@@ -8,6 +8,11 @@ const { getEnrollmentModel } = require('../models/Enrollment');
 async function saveTimetableEntries(timetableData) {
   try {
     const Timetable = getTimetableModel();
+    
+    if (!Timetable) {
+      throw new Error('Timetable model is not available. Database may not be connected.');
+    }
+    
     const results = {
       saved: 0,
       errors: 0,
@@ -16,6 +21,16 @@ async function saveTimetableEntries(timetableData) {
 
     for (const entry of timetableData) {
       try {
+        // Validate required fields
+        if (!entry.day || entry.day < 1 || entry.day > 7) {
+          results.errors++;
+          results.errorsList.push({
+            entry,
+            error: `Invalid day: ${entry.day}. Day must be between 1-7.`
+          });
+          continue;
+        }
+        
         // Skip entries for Saturday (6) and Sunday (7) - only weekdays allowed
         if (entry.day === 6 || entry.day === 7) {
           results.errors++;
@@ -26,50 +41,89 @@ async function saveTimetableEntries(timetableData) {
           continue;
         }
         
+        // Validate time
+        if (!entry.time || !entry.time.start || entry.time.start.hour === undefined || entry.time.start.minute === undefined) {
+          results.errors++;
+          results.errorsList.push({
+            entry,
+            error: 'Invalid time: time.start.hour and time.start.minute are required.'
+          });
+          continue;
+        }
+        
         // Normalize course code: uppercase, trim, remove extra spaces
         const normalizedCourseCode = String(entry.courseCode || '')
           .toUpperCase()
           .trim()
           .replace(/\s+/g, ' ');
 
-        // Check if entry already exists (same day, time, course, and schema)
-        const existing = await Timetable.findOne({
-          day: entry.day,
-          'time.start.hour': entry.time.start.hour,
-          'time.start.minute': entry.time.start.minute,
+        if (!normalizedCourseCode || normalizedCourseCode.length === 0) {
+          results.errors++;
+          results.errorsList.push({
+            entry,
+            error: 'Course code is required and cannot be empty.'
+          });
+          continue;
+        }
+
+        // Prepare entry data
+        const entryData = {
+          day: parseInt(entry.day),
+          time: {
+            start: {
+              hour: parseInt(entry.time.start.hour),
+              minute: parseInt(entry.time.start.minute)
+            },
+            end: entry.time.end ? {
+              hour: parseInt(entry.time.end.hour),
+              minute: parseInt(entry.time.end.minute)
+            } : null
+          },
           courseCode: normalizedCourseCode,
-          schema: entry.schema || 'A' // Include schema in duplicate check
+          courseName: (entry.courseName || '').trim(),
+          room: (entry.room || '').trim(),
+          instructor: (entry.instructor || '').trim(),
+          semester: (entry.semester || 'SPRING-2026').trim(),
+          schema: (entry.schema || 'A').toUpperCase(),
+          section: entry.section || null  // Add section field
+        };
+
+        // Check if entry already exists (same day, time, course, schema, and section)
+        const existing = await Timetable.findOne({
+          day: entryData.day,
+          'time.start.hour': entryData.time.start.hour,
+          'time.start.minute': entryData.time.start.minute,
+          courseCode: entryData.courseCode,
+          schema: entryData.schema,
+          section: entryData.section  // Include section in duplicate check
         });
 
         if (existing) {
           // Update existing entry (merge room, instructor if new values provided)
           await Timetable.findByIdAndUpdate(existing._id, {
-            courseCode: normalizedCourseCode,
-            courseName: (entry.courseName || existing.courseName || '').trim(),
-            room: (entry.room || existing.room || '').trim(),
-            instructor: (entry.instructor || existing.instructor || '').trim(),
-            semester: (entry.semester || existing.semester || 'SPRING-2026').trim(),
-            schema: (entry.schema || existing.schema || 'A').toUpperCase(),
-            time: entry.time,
+            courseCode: entryData.courseCode,
+            courseName: entryData.courseName || existing.courseName,
+            room: entryData.room || existing.room,
+            instructor: entryData.instructor || existing.instructor,
+            semester: entryData.semester || existing.semester,
+            schema: entryData.schema,
+            section: entryData.section,  // Update section field
+            time: entryData.time,
             updatedAt: new Date()
           });
         } else {
           // Create new entry
-          await Timetable.create({
-            ...entry,
-            courseCode: normalizedCourseCode,
-            courseName: (entry.courseName || '').trim(),
-            room: (entry.room || '').trim(),
-            instructor: (entry.instructor || '').trim(),
-            semester: (entry.semester || 'SPRING-2026').trim(),
-            schema: (entry.schema || 'A').toUpperCase()
-          });
+          await Timetable.create(entryData);
         }
         results.saved++;
       } catch (error) {
         results.errors++;
         results.errorsList.push({
-          entry,
+          entry: {
+            day: entry.day,
+            courseCode: entry.courseCode,
+            schema: entry.schema
+          },
           error: error.message
         });
       }
@@ -239,21 +293,25 @@ async function getStudentTimetable(studentEmail) {
       };
     }
 
-    // Get course codes (deduplicate in case of multiple enrollments for same course)
-    const courseCodes = [...new Set(enrollments.map(e => e.courseCode))];
-
-    // Get timetable entries for enrolled courses (only weekdays: Monday-Friday, day 1-5)
-    const timetableEntries = await Timetable.find({
-      courseCode: { $in: courseCodes },
+    // Build query conditions for course-section pairs
+    // Students are enrolled in specific sections, so we need to match both courseCode AND section
+    const orConditions = enrollments.map(enrollment => ({
+      courseCode: enrollment.courseCode,
+      section: enrollment.section || null, // Handle legacy enrollments without section
       day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
+    }));
+
+    // Get timetable entries for enrolled course-section pairs
+    const timetableEntries = await Timetable.find({
+      $or: orConditions
     }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 });
 
-    // Step 1: Deduplicate entries: same day, same time, same course (in case of duplicate DB entries)
+    // Step 1: Deduplicate entries: same day, same time, same course, same section (in case of duplicate DB entries)
     const uniqueEntries = [];
     const seenCourseKeys = new Set();
-    
+
     for (const entry of timetableEntries) {
-      const courseKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}-${entry.courseCode}`;
+      const courseKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}-${entry.courseCode}-${entry.section || 'null'}`;
       if (!seenCourseKeys.has(courseKey)) {
         seenCourseKeys.add(courseKey);
         uniqueEntries.push(entry);
@@ -351,36 +409,26 @@ async function getTeacherTimetable(teacherEmail) {
       };
     }
 
-    // Group courses by schema
-    const coursesBySchema = {};
-    assignments.forEach(assignment => {
-      if (!coursesBySchema[assignment.schema]) {
-        coursesBySchema[assignment.schema] = [];
-      }
-      coursesBySchema[assignment.schema].push(assignment.courseCode);
-    });
-
-    // Build OR query for each schema-course combination
-    const orConditions = [];
-    Object.entries(coursesBySchema).forEach(([schema, courses]) => {
-      orConditions.push({
-        schema,
-        courseCode: { $in: courses }
-      });
-    });
-
-    // Get timetable entries for courses teacher teaches (only weekdays: Monday-Friday, day 1-5)
-    const timetableEntries = await Timetable.find({
-      $or: orConditions,
+    // Build OR query for each schema-course-section combination
+    // Teachers teach specific sections of courses
+    const orConditions = assignments.map(assignment => ({
+      schema: assignment.schema,
+      courseCode: assignment.courseCode,
+      section: assignment.section || null, // Handle legacy assignments without section
       day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
+    }));
+
+    // Get timetable entries for courses teacher teaches
+    const timetableEntries = await Timetable.find({
+      $or: orConditions
     }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 });
 
-    // Step 1: Deduplicate entries: same day, same time, same course, same schema
+    // Step 1: Deduplicate entries: same day, same time, same course, same schema, same section
     const uniqueEntries = [];
     const seenCourseKeys = new Set();
-    
+
     for (const entry of timetableEntries) {
-      const courseKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}-${entry.courseCode}-${entry.schema}`;
+      const courseKey = `${entry.day}-${entry.time.start.hour}-${entry.time.start.minute}-${entry.courseCode}-${entry.schema}-${entry.section || 'null'}`;
       if (!seenCourseKeys.has(courseKey)) {
         seenCourseKeys.add(courseKey);
         uniqueEntries.push(entry);

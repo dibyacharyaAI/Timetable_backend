@@ -72,6 +72,12 @@ const timetableSchema = new mongoose.Schema({
     index: true,
     comment: 'Schema A or B'
   },
+  section: {
+    type: String,
+    trim: true,
+    index: true,
+    comment: 'Section identifier (e.g., B1, B2, A1, A2)'
+  },
   createdAt: {
     type: Date,
     default: Date.now
@@ -88,8 +94,10 @@ const timetableSchema = new mongoose.Schema({
 timetableSchema.index({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
 timetableSchema.index({ courseCode: 1, day: 1 });
 timetableSchema.index({ schema: 1, courseCode: 1 });
-// Unique index to prevent duplicate entries (same day, time, course, schema)
-timetableSchema.index({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1, schema: 1 }, { unique: true, sparse: true });
+timetableSchema.index({ schema: 1, section: 1 });
+// Unique index to prevent duplicate entries (same day, time, course, schema, section)
+// Note: Different sections can have same course at same time, so section must be part of unique key
+timetableSchema.index({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1, schema: 1, section: 1 }, { unique: true, sparse: true });
 
 /**
  * Get timetable entry model

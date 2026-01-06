@@ -26,6 +26,12 @@ const teacherAssignmentSchema = new mongoose.Schema({
     index: true,
     comment: 'Schema A or B'
   },
+  section: {
+    type: String,
+    trim: true,
+    index: true,
+    comment: 'Section identifier (e.g., B1, B2, A1, A2) - teachers teach specific sections'
+  },
   semester: {
     type: String,
     trim: true,
@@ -40,7 +46,8 @@ const teacherAssignmentSchema = new mongoose.Schema({
 });
 
 // Compound index to prevent duplicate assignments
-teacherAssignmentSchema.index({ teacher: 1, courseCode: 1, schema: 1, semester: 1 }, { unique: true });
+// Teachers can teach multiple sections of the same course
+teacherAssignmentSchema.index({ teacher: 1, courseCode: 1, schema: 1, section: 1, semester: 1 }, { unique: true });
 
 /**
  * Get teacher assignment model

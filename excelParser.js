@@ -161,25 +161,12 @@ async function parseTimetable(sheetName = null, schema = 'A') {
 }
 
 /**
- * Parse timetable for the specific layout used in "Scheme B"
- * This sheet contains all days, with columns:
- * A: Day (header only)
- * B: Section
- * C: Room No (8.00–10.00)
- * D: 8.00–10.00
- * E: Room No (10.20–11.20)
- * F: 10.20–11.20
- * G: 12.30–1.30
- * H: Room No (12.30–1.30)
- * I: 2.00–3.00 (Elective)
- * J: 3.20–4.20
- * K: 4.20–5.20
+ * Parse timetable for the multi-row layout used in both Scheme A and Scheme B
+ * This sheet has a complex multi-row layout with different time slot configurations
+ * across different sections. The parser dynamically detects time slots from headers.
  *
- * We convert this matrix to one entry per class with:
- * - day (1–7, based on block order)
- * - time (parsed from header text)
- * - courseCode/courseName from the cell
- * - room from the appropriate room column
+ * @param {string} sheetName - Name of the sheet to parse (e.g., 'Scheme-A' or 'Scheme-B')
+ * @param {string} schema - Schema identifier ('A' or 'B')
  */
 async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
   if (!workbook) {
@@ -192,134 +179,264 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
   }
 
   const timetable = [];
+  let currentDay = null;
 
-  // Helper to parse time range like "8.00 - 10.00" or "10.20 – 11.20" or "2.00 - 3.00" (PM)
+  // Helper to parse day from text like "M O N  D A Y" or "T U E S D A Y"
+  function parseDayFromText(text) {
+    if (!text) return null;
+    const normalized = String(text).replace(/\s+/g, '').toLowerCase();
+
+    if (normalized.includes('monday') || normalized.startsWith('mon')) return 1;
+    if (normalized.includes('tuesday') || normalized.startsWith('tue')) return 2;
+    if (normalized.includes('wednesday') || normalized.startsWith('wed')) return 3;
+    if (normalized.includes('thursday') || normalized.startsWith('thu')) return 4;
+    if (normalized.includes('friday') || normalized.startsWith('fri')) return 5;
+    if (normalized.includes('saturday') || normalized.startsWith('sat')) return 6;
+    if (normalized.includes('sunday') || normalized.startsWith('sun')) return 7;
+
+    return null;
+  }
+
+  // Helper to parse time range like "8.00 - 9.00" or "10.20 – 11.20" or "3.00 – 4.00"
   function parseTimeRange(label) {
     if (!label) return null;
-    const str = String(label).replace(/[–—]/g, '-');
-    const m = str.match(/(\d{1,2})\.?(\d{2})?\s*-\s*(\d{1,2})\.?(\d{2})?/);
+    const str = String(label).replace(/[–—−]/g, '-').replace(/\[.*?\]/g, '').trim();
+
+    // Match patterns like "8.00 - 9.00" or "10.20-11.20"
+    const m = str.match(/(\d{1,2})[\.:]+(\d{2})\s*-\s*(\d{1,2})[\.:]+(\d{2})/);
     if (!m) return null;
+
     let sHour = parseInt(m[1], 10);
-    const sMin = m[2] ? parseInt(m[2], 10) : 0;
+    const sMin = parseInt(m[2], 10);
     let eHour = parseInt(m[3], 10);
-    const eMin = m[4] ? parseInt(m[4], 10) : 0;
-    
+    const eMin = parseInt(m[4], 10);
+
     // Convert to 24-hour format
-    // Timetable format typically uses:
-    // - Morning: 8.00, 10.20, 11.20, 12.30 (8:00 AM, 10:20 AM, 11:20 AM, 12:30 PM)
-    // - Afternoon: 2.00, 3.20, 4.20 (2:00 PM, 3:20 PM, 4:20 PM)
-    // 
-    // Heuristic: If hour is 1-7, it's likely PM (afternoon)
-    // Exception: hour 12 stays as 12 (noon)
-    // Hours 8-11 stay as is (morning)
-    
-    // Convert start hour
+    // Hours 1-7 are PM (afternoon), hours 8-12 are AM/noon
     if (sHour >= 1 && sHour <= 7) {
-      sHour += 12; // Convert to 24-hour (2.00 → 14:00, 1.30 → 13:30)
+      sHour += 12;
     }
-    // hour 12 stays as 12 (12:30 PM)
-    // hours 8-11 stay as is (8:00 AM, 10:20 AM, 11:20 AM)
-    
-    // Convert end hour
     if (eHour >= 1 && eHour <= 7) {
-      eHour += 12; // Convert to 24-hour (3.00 → 15:00, 1.30 → 13:30)
+      eHour += 12;
     }
-    
+
     return {
       start: { hour: sHour, minute: sMin },
       end: { hour: eHour, minute: eMin }
     };
   }
 
-  // Time slots and their corresponding subject/room columns
-  // Adjust these if your columns change
-  const SLOT_CONFIG = [
-    { subjectCol: 4, roomCol: 3 }, // 8.00–10.00
-    { subjectCol: 6, roomCol: 5 }, // 10.20–11.20
-    { subjectCol: 7, roomCol: 8 }, // 12.30–1.30 (room often in H)
-    { subjectCol: 9, roomCol: null }, // 2.00–3.00 (no explicit room column)
-    { subjectCol: 10, roomCol: null }, // 3.20–4.20
-    { subjectCol: 11, roomCol: null }  // 4.20–5.20
-  ];
+  // Helper to extract clean course code
+  function extractCourseCode(text) {
+    if (!text) return '';
+    const str = String(text).trim();
 
-  let currentDay = 1; // Start at Monday; increment when we hit new "Day/Section" block
-  let headerRow = null;
-  let slotMeta = null;
+    // Skip invalid entries
+    if (str === '' || str === '***' || str === '****' ||
+        str.toLowerCase() === 'section' || str.toLowerCase() === 'room no') {
+      return '';
+    }
+
+    // Remove time annotations like "[10.20]" or "[12.00-2.00]"
+    const cleaned = str.replace(/\[.*?\]/g, '').trim();
+
+    return cleaned.toUpperCase().replace(/\s+/g, ' ');
+  }
+
+  // Helper to check if a string is a valid room (not a course code)
+  function isValidRoom(text) {
+    if (!text || text === '' || text === '***' || text === '****') {
+      return false;
+    }
+
+    const upper = text.toUpperCase();
+
+    // Known course codes that should NOT be rooms
+    const courseCodes = [
+      'T&NM', 'PHY', 'EVS', 'SCLS', 'DE&LA',
+      'PL(T) & PROGRAMMING LAB', 'PHY LAB', 'ED & GRAPHICS',
+      'BCE-', 'BME-', 'BI-', 'BIOM-', 'EML-', 'SPH-', 'OT-', 'NANO-', 'SM-', 'MD-',
+      'PHY.', 'PHY LAB'
+    ];
+
+    // If text matches or contains a course code, it's not a valid room
+    if (courseCodes.some(code => upper.includes(code))) {
+      return false;
+    }
+
+    // Valid rooms typically:
+    // - Are short (less than 20 chars)
+    // - Don't contain '&' (course codes often do)
+    // - Match patterns like: B-201, C15-A-LAB-101, CAMPUS-3, 401, LT-201, etc.
+    if (text.includes('&')) {
+      return false;
+    }
+
+    return true;
+  }
+
+  // Track time slot configurations - detect them dynamically from headers
+  const timeSlotConfigurations = [];
 
   sheet.eachRow((row, rowNumber) => {
-    const B = row.getCell(2).value && String(row.getCell(2).value).trim();
-    const A = row.getCell(1).value && String(row.getCell(1).value).trim();
+    const A = row.getCell(1).value ? String(row.getCell(1).value).trim() : '';
+    const B = row.getCell(2).value ? String(row.getCell(2).value).trim() : '';
+    const C = row.getCell(3).value ? String(row.getCell(3).value).trim() : '';
 
-    // Detect header row for a block (B = "Section")
-    if (B && B.toLowerCase() === 'section') {
-      headerRow = row;
-      slotMeta = SLOT_CONFIG.map(cfg => {
-        const headerCell = headerRow.getCell(cfg.subjectCol);
-        const label = headerCell && headerCell.value ? String(headerCell.value).trim() : '';
-        return {
-          subjectCol: cfg.subjectCol,
-          roomCol: cfg.roomCol,
-          time: parseTimeRange(label)
-        };
-      });
+    // Detect day changes from column A
+    const dayFromA = parseDayFromText(A);
+    if (dayFromA && dayFromA >= 1 && dayFromA <= 5) {
+      currentDay = dayFromA;
+    }
 
-      // When we encounter a new header after having processed one, treat it as next day
-      if (rowNumber > 1) {
-        currentDay += 1;
-        // Limit to weekdays only (Monday-Friday, 1-5), don't allow Saturday/Sunday
-        if (currentDay > 5) {
-          currentDay = 5; // Cap at Friday
-          console.warn(`Warning: Day counter exceeded 5 (Friday). Capping at Friday. Row: ${rowNumber}`);
+    // Detect header rows (B = "Section" for Scheme B, C = "Section" for Scheme A)
+    const isSectionInB = B && B.toLowerCase() === 'section';
+    const isSectionInC = C && C.toLowerCase() === 'section';
+    const sectionColumn = isSectionInB ? 2 : (isSectionInC ? 3 : null);
+
+    if (sectionColumn) {
+      // This is a header row - detect time slot configuration
+      const config = [];
+
+      // Scan columns after section column for time headers
+      for (let col = sectionColumn + 1; col <= 15; col++) {
+        const headerCell = row.getCell(col);
+        const headerValue = headerCell && headerCell.value ? String(headerCell.value).trim() : '';
+
+        const timeRange = parseTimeRange(headerValue);
+        if (timeRange) {
+          config.push({
+            col,
+            time: timeRange,
+            label: headerValue
+          });
+        } else if (headerValue.toLowerCase().includes('room')) {
+          // This column contains room info
+          config.push({
+            col,
+            type: 'room',
+            label: headerValue
+          });
         }
       }
+
+      // If day is not set yet, this might be a global header (row 1)
+      // Set day to 1 (Monday) as a default for the first header
+      const headerDay = currentDay || 1;
+      if (!currentDay) {
+        currentDay = 1; // Initialize to Monday for global headers
+      }
+
+      timeSlotConfigurations.push({
+        rowNumber,
+        day: headerDay,
+        config,
+        sectionColumn  // Remember which column has sections
+      });
+
+      return; // Skip header row
+    }
+
+    // Find the most recent time slot configuration for this day
+    const applicableConfig = [...timeSlotConfigurations]
+      .reverse()
+      .find(c => c.day === currentDay && c.rowNumber < rowNumber);
+
+    if (!applicableConfig) {
+      return; // No configuration found yet
+    }
+
+    // Get section from the correct column (B for Scheme B, C for Scheme A)
+    const sectionCol = applicableConfig.sectionColumn || 2;
+    const section = row.getCell(sectionCol).value ? String(row.getCell(sectionCol).value).trim() : '';
+
+    // Skip if no valid day or no section
+    if (!currentDay || !section || section.toLowerCase() === 'section' || section.toLowerCase().includes('day')) {
       return;
     }
 
-    // Skip until we have a header row and slot metadata
-    if (!headerRow || !slotMeta) {
-      return;
-    }
+    // Process each time slot in the configuration
+    applicableConfig.config.forEach(slot => {
+      if (slot.type === 'room') {
+        return; // Skip room columns
+      }
 
-    // Stop at completely empty rows
-    const isEmpty = row.values.every(v => v === null || String(v).trim() === '');
-    if (isEmpty) {
-      return;
-    }
-
-    // A crude guard: if column B doesn't look like a section (e.g., "A1"), skip
-    const section = B;
-    if (!section || section.toLowerCase() === 'section') {
-      return;
-    }
-
-    // For each time slot column, if there is text, create an entry
-    for (const slot of slotMeta) {
-      const subjectCell = row.getCell(slot.subjectCol);
+      const subjectCell = row.getCell(slot.col);
       const subject = subjectCell && subjectCell.value ? String(subjectCell.value).trim() : '';
-      if (!subject) continue;
 
-      const room =
-        slot.roomCol
-          ? (row.getCell(slot.roomCol).value ? String(row.getCell(slot.roomCol).value).trim() : '')
-          : '';
+      const courseCode = extractCourseCode(subject);
+      if (!courseCode) {
+        return; // Skip empty or invalid entries
+      }
 
-      const time = slot.time;
-      if (!time || !time.start) continue;
+      // Try to find corresponding room
+      let room = '';
+
+      // Strategy 1: Check column to the left
+      const leftCell = row.getCell(slot.col - 1);
+      const leftValue = leftCell && leftCell.value ? String(leftCell.value).trim() : '';
+      if (leftValue && !leftValue.toLowerCase().includes('day') && leftValue !== section) {
+        // Check if it's a valid room (not a course code)
+        if (isValidRoom(leftValue)) {
+          room = leftValue;
+        }
+      }
+
+      // Strategy 2: Check dedicated room columns
+      if (!room) {
+        const roomSlots = applicableConfig.config.filter(c => c.type === 'room');
+
+        // First try rooms before the time slot
+        for (const roomSlot of roomSlots) {
+          if (roomSlot.col < slot.col) {
+            const roomCell = row.getCell(roomSlot.col);
+            const roomValue = roomCell && roomCell.value ? String(roomCell.value).trim() : '';
+            if (isValidRoom(roomValue)) {
+              room = roomValue;
+              break;
+            }
+          }
+        }
+
+        // If no room found before, try rooms after the time slot (within 2 columns)
+        if (!room) {
+          for (const roomSlot of roomSlots) {
+            if (roomSlot.col > slot.col && roomSlot.col <= slot.col + 2) {
+              const roomCell = row.getCell(roomSlot.col);
+              const roomValue = roomCell && roomCell.value ? String(roomCell.value).trim() : '';
+              if (isValidRoom(roomValue)) {
+                room = roomValue;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      // Strategy 3: If still no room, check the column immediately after subject
+      if (!room) {
+        const rightCell = row.getCell(slot.col + 1);
+        const rightValue = rightCell && rightCell.value ? String(rightCell.value).trim() : '';
+        if (isValidRoom(rightValue)) {
+          room = rightValue;
+        }
+      }
 
       timetable.push({
         day: currentDay,
-        time,
-        courseCode: subject.toUpperCase(),
-        courseName: subject,
-        room,
+        time: slot.time,
+        courseCode: courseCode,
+        courseName: subject.trim(),
+        room: room || '',
         instructor: '',
         schema: schema.toUpperCase(),
+        section: section,  // Add section field for Scheme B
         rawRow: [A, section, room, subject]
       });
-    }
+    });
   });
 
-  console.log(`Parsed ${timetable.length} timetable entries from sheet "${sheet.name}" (Scheme B layout)`);
+  console.log(`Parsed ${timetable.length} timetable entries from sheet "${sheet.name}" (Scheme ${schema} layout)`);
   return timetable;
 }
 
