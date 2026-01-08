@@ -239,8 +239,10 @@ router.get('/my-timetable', authenticateToken, async (req, res) => {
 
       // If section information is present in the assignment, use it for exact matching
       // This ensures teachers only see classes for their assigned sections
+      // Normalize section to uppercase for consistent matching (timetable sections are normalized on save)
       if (assignment.section) {
-        condition.section = assignment.section;
+        const normalizedSection = String(assignment.section).trim().toUpperCase();
+        condition.section = normalizedSection;
       }
       // Note: If assignment has no section, we don't match any timetable entries
       // (prevents showing all sections when teacher should only see specific ones)
@@ -248,9 +250,28 @@ router.get('/my-timetable', authenticateToken, async (req, res) => {
       return condition;
     });
 
+    // Log for debugging
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`[Teacher Timetable] Teacher ${req.user.email} - ${assignments.length} assignments`);
+      assignments.forEach(a => {
+        console.log(`  Assignment: ${a.courseCode} (${a.schema}), Section: ${a.section || 'N/A'}`);
+      });
+    }
+
     const timetableEntries = await Timetable.find({
       $or: orConditions
     }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 }).lean();
+
+    // Log results for debugging
+    if (process.env.NODE_ENV !== 'production') {
+      const bySection = {};
+      timetableEntries.forEach(entry => {
+        const section = entry.section || 'NO_SECTION';
+        if (!bySection[section]) bySection[section] = 0;
+        bySection[section]++;
+      });
+      console.log(`[Teacher Timetable] Found ${timetableEntries.length} entries by section:`, bySection);
+    }
 
     // Detect and handle conflicts
     const { detectConflicts, removeConflicts } = require('../../utils/conflictDetector');
