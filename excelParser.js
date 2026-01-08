@@ -197,19 +197,46 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
     return null;
   }
 
-  // Helper to parse time range like "8.00 - 9.00" or "10.20 – 11.20" or "3.00 – 4.00"
+  // Helper to parse time range like "8.00 - 9.00" or "9.0 - 10.00" or "10.20 – 11.20" or "3.00 – 4.00"
+  // Also handles formats with annotations like "12.30 - 1.30 /Elective" or "12.30 - 1.30 [Elective Sections]"
   function parseTimeRange(label) {
     if (!label) return null;
-    const str = String(label).replace(/[–—−]/g, '-').replace(/\[.*?\]/g, '').trim();
+    
+    // Convert to string and handle different dash types
+    let str = String(label);
+    
+    // Handle object values that might be passed
+    if (str === '[object Object]') {
+      return null;
+    }
+    
+    // Replace various dash types with standard dash
+    str = str.replace(/[–—−]/g, '-');
+    
+    // Remove bracket annotations like "[Elective Sections]" or "[10.20]" but preserve the time part
+    str = str.replace(/\[.*?\]/g, '');
+    
+    // Remove common annotations after time like "/Elective", "/Elective Sections", etc.
+    // But only remove them if they come after the time pattern
+    str = str.replace(/\s*\/\s*[Ee]lective(\s+[Ss]ections?)?/g, '');
+    
+    str = str.trim();
 
-    // Match patterns like "8.00 - 9.00" or "10.20-11.20"
-    const m = str.match(/(\d{1,2})[\.:]+(\d{2})\s*-\s*(\d{1,2})[\.:]+(\d{2})/);
+    // Match patterns like "8.00 - 9.00" or "9.0 - 10.00" or "10.20-11.20"
+    // Updated regex to handle both "9.0" (1-2 digits) and "9.00" (2 digits) formats
+    // The regex now allows 1-2 digits for minutes to catch "9.0" format
+    const m = str.match(/(\d{1,2})[\.:]+(\d{1,2})\s*-\s*(\d{1,2})[\.:]+(\d{1,2})/);
     if (!m) return null;
 
     let sHour = parseInt(m[1], 10);
-    const sMin = parseInt(m[2], 10);
+    // Parse minutes: if single digit like "9.0", pad to "00", otherwise use as-is
+    let sMin = parseInt(m[2].padEnd(2, '0'), 10);
     let eHour = parseInt(m[3], 10);
-    const eMin = parseInt(m[4], 10);
+    let eMin = parseInt(m[4].padEnd(2, '0'), 10);
+
+    // Ensure minutes are in valid range (0-59)
+    if (sMin > 59) sMin = 0;
+    if (eMin > 59) eMin = 0;
 
     // Convert to 24-hour format
     // Hours 1-7 are PM (afternoon), hours 8-12 are AM/noon
@@ -229,7 +256,14 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
   // Helper to extract clean course code
   function extractCourseCode(text) {
     if (!text) return '';
-    const str = String(text).trim();
+    
+    // Handle object values
+    let str = String(text);
+    if (str === '[object Object]') {
+      return '';
+    }
+    
+    str = str.trim();
 
     // Skip invalid entries
     if (str === '' || str === '***' || str === '****' ||
@@ -237,8 +271,15 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
       return '';
     }
 
-    // Remove time annotations like "[10.20]" or "[12.00-2.00]"
-    const cleaned = str.replace(/\[.*?\]/g, '').trim();
+    // Remove time annotations like "[10.20]" or "[12.00-2.00]" or "[Elective Sections]"
+    let cleaned = str.replace(/\[.*?\]/g, '');
+    
+    // Remove elective annotations like "/Elective" or "/Elective Sections"
+    cleaned = cleaned.replace(/\s*\/\s*[Ee]lective(\s+[Ss]ections?)?/g, '');
+    
+    // Remove standalone time patterns that might be in the cell (e.g., "12.30 - 1.30")
+    // This helps if a cell has both course code and time
+    cleaned = cleaned.replace(/\d{1,2}[\.:]\d{1,2}\s*-\s*\d{1,2}[\.:]\d{1,2}/g, '').trim();
 
     return cleaned.toUpperCase().replace(/\s+/g, ' ');
   }
@@ -301,7 +342,30 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
       // Scan columns after section column for time headers
       for (let col = sectionColumn + 1; col <= 15; col++) {
         const headerCell = row.getCell(col);
-        const headerValue = headerCell && headerCell.value ? String(headerCell.value).trim() : '';
+        let headerValue = '';
+        
+        // Handle different cell value types (string, number, object, etc.)
+        if (headerCell && headerCell.value !== null && headerCell.value !== undefined) {
+          if (typeof headerCell.value === 'object') {
+            // If it's an object, try to get text representation
+            // ExcelJS sometimes stores rich text or formulas as objects
+            if (headerCell.text) {
+              headerValue = String(headerCell.text).trim();
+            } else if (headerCell.value.toString && headerCell.value.toString() !== '[object Object]') {
+              headerValue = String(headerCell.value).trim();
+            } else {
+              // Skip object values that can't be converted
+              continue;
+            }
+          } else {
+            headerValue = String(headerCell.value).trim();
+          }
+        }
+
+        // Skip empty values
+        if (!headerValue) {
+          continue;
+        }
 
         const timeRange = parseTimeRange(headerValue);
         if (timeRange) {
@@ -355,6 +419,9 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
       return;
     }
 
+    // Track processed cells to avoid duplicates from merged cells
+    const processedCells = new Set();
+
     // Process each time slot in the configuration
     applicableConfig.config.forEach(slot => {
       if (slot.type === 'room') {
@@ -362,18 +429,122 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
       }
 
       const subjectCell = row.getCell(slot.col);
-      const subject = subjectCell && subjectCell.value ? String(subjectCell.value).trim() : '';
+      
+      // Handle different cell value types (string, number, object, etc.)
+      let subjectValue = '';
+      if (subjectCell && subjectCell.value !== null && subjectCell.value !== undefined) {
+        if (typeof subjectCell.value === 'object') {
+          // If it's an object, try to get text representation
+          if (subjectCell.text) {
+            subjectValue = String(subjectCell.text).trim();
+          } else if (subjectCell.value.toString && subjectCell.value.toString() !== '[object Object]') {
+            subjectValue = String(subjectCell.value).trim();
+          }
+          // If we can't convert, subjectValue remains empty string
+        } else {
+          subjectValue = String(subjectCell.value).trim();
+        }
+      }
+      
+      // Check if this cell is part of a merged cell
+      let mergedRange = null;
+      let isMergedCell = false;
+      let masterCell = subjectCell;
+      
+      // ExcelJS stores merged ranges in sheet.model.merges (0-based indexing)
+      // Check if this cell is in a merged range
+      try {
+        if (sheet.model && sheet.model.merges && Array.isArray(sheet.model.merges)) {
+          for (const merge of sheet.model.merges) {
+            // Skip if merge object doesn't have the expected structure
+            if (!merge || !merge.start || !merge.end) {
+              continue;
+            }
+            
+            // ExcelJS merge ranges are 0-based: {start: {row: 0, col: 0}, end: {row: 0, col: 2}}
+            // But getCell uses 1-based: row 1 = index 0, col 1 = index 0
+            const mergeStartRow = (merge.start.row || 0) + 1; // Convert to 1-based
+            const mergeEndRow = (merge.end.row || 0) + 1;
+            const mergeStartCol = (merge.start.col || 0) + 1; // Convert to 1-based
+            const mergeEndCol = (merge.end.col || 0) + 1;
+            
+            // Check if current cell is within this merged range
+            if (row.number >= mergeStartRow && row.number <= mergeEndRow &&
+                slot.col >= mergeStartCol && slot.col <= mergeEndCol) {
+              mergedRange = {
+                startCol: mergeStartCol,
+                endCol: mergeEndCol,
+                startRow: mergeStartRow,
+                endRow: mergeEndRow
+              };
+              // The master cell is always the top-left cell of the merge
+              masterCell = sheet.getRow(mergeStartRow).getCell(mergeStartCol);
+              isMergedCell = true;
+              break;
+            }
+          }
+        }
+      } catch (e) {
+        // If merged cell detection fails, continue with normal processing
+        // This is a fallback for cases where the API might not work as expected
+        // console.warn('Merged cell detection failed:', e.message);
+      }
+
+      // Skip if this is not the master cell of a merged range (to avoid duplicates)
+      if (isMergedCell && mergedRange) {
+        const cellKey = `${row.number}-${mergedRange.startCol}`;
+        if (processedCells.has(cellKey)) {
+          return; // Already processed this merged cell
+        }
+        processedCells.add(cellKey);
+        
+        // Get value from master cell for merged cells
+        if (masterCell && masterCell.value !== null && masterCell.value !== undefined) {
+          if (typeof masterCell.value === 'object') {
+            if (masterCell.text) {
+              subjectValue = String(masterCell.text).trim();
+            } else if (masterCell.value.toString && masterCell.value.toString() !== '[object Object]') {
+              subjectValue = String(masterCell.value).trim();
+            }
+          } else {
+            subjectValue = String(masterCell.value).trim();
+          }
+        }
+      } else {
+        // For non-merged cells, check if we've already processed this cell
+        const cellKey = `${row.number}-${slot.col}`;
+        if (processedCells.has(cellKey)) {
+          return;
+        }
+        processedCells.add(cellKey);
+      }
+
+      // Use the subjectValue we extracted earlier (handles both merged and non-merged cells)
+      const subject = subjectValue;
 
       const courseCode = extractCourseCode(subject);
       if (!courseCode) {
         return; // Skip empty or invalid entries
       }
 
-      // Try to find corresponding room
+      // If this is a merged cell spanning multiple time slots, create entries for each slot
+      let timeSlotsToProcess = [slot];
+      
+      if (isMergedCell && mergedRange) {
+        // Find all time slots that this merged cell spans
+        timeSlotsToProcess = applicableConfig.config.filter(s => 
+          s.type !== 'room' && 
+          s.col >= mergedRange.startCol && 
+          s.col <= mergedRange.endCol
+        );
+      }
+
+      // Try to find corresponding room (only need to do this once per merged cell)
       let room = '';
 
-      // Strategy 1: Check column to the left
-      const leftCell = row.getCell(slot.col - 1);
+      // Strategy 1: Check column to the left of the first time slot
+      const firstSlotCol = timeSlotsToProcess[0].col;
+      const leftCell = row.getCell(firstSlotCol - 1);
       const leftValue = leftCell && leftCell.value ? String(leftCell.value).trim() : '';
       if (leftValue && !leftValue.toLowerCase().includes('day') && leftValue !== section) {
         // Check if it's a valid room (not a course code)
@@ -386,9 +557,9 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
       if (!room) {
         const roomSlots = applicableConfig.config.filter(c => c.type === 'room');
 
-        // First try rooms before the time slot
+        // First try rooms before the first time slot
         for (const roomSlot of roomSlots) {
-          if (roomSlot.col < slot.col) {
+          if (roomSlot.col < firstSlotCol) {
             const roomCell = row.getCell(roomSlot.col);
             const roomValue = roomCell && roomCell.value ? String(roomCell.value).trim() : '';
             if (isValidRoom(roomValue)) {
@@ -398,10 +569,11 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
           }
         }
 
-        // If no room found before, try rooms after the time slot (within 2 columns)
+        // If no room found before, try rooms after the last time slot (within 2 columns)
         if (!room) {
+          const lastSlotCol = timeSlotsToProcess[timeSlotsToProcess.length - 1].col;
           for (const roomSlot of roomSlots) {
-            if (roomSlot.col > slot.col && roomSlot.col <= slot.col + 2) {
+            if (roomSlot.col > lastSlotCol && roomSlot.col <= lastSlotCol + 2) {
               const roomCell = row.getCell(roomSlot.col);
               const roomValue = roomCell && roomCell.value ? String(roomCell.value).trim() : '';
               if (isValidRoom(roomValue)) {
@@ -413,25 +585,29 @@ async function parseTimetableSchemeB(sheetName = 'Scheme-B', schema = 'B') {
         }
       }
 
-      // Strategy 3: If still no room, check the column immediately after subject
+      // Strategy 3: If still no room, check the column immediately after the last subject cell
       if (!room) {
-        const rightCell = row.getCell(slot.col + 1);
+        const lastSlotCol = timeSlotsToProcess[timeSlotsToProcess.length - 1].col;
+        const rightCell = row.getCell(lastSlotCol + 1);
         const rightValue = rightCell && rightCell.value ? String(rightCell.value).trim() : '';
         if (isValidRoom(rightValue)) {
           room = rightValue;
         }
       }
 
-      timetable.push({
-        day: currentDay,
-        time: slot.time,
-        courseCode: courseCode,
-        courseName: subject.trim(),
-        room: room || '',
-        instructor: '',
-        schema: schema.toUpperCase(),
-        section: section,  // Add section field for Scheme B
-        rawRow: [A, section, room, subject]
+      // Create entries for each time slot that this class spans
+      timeSlotsToProcess.forEach(timeSlot => {
+        timetable.push({
+          day: currentDay,
+          time: timeSlot.time,
+          courseCode: courseCode,
+          courseName: subject.trim(),
+          room: room || '',
+          instructor: '',
+          schema: schema.toUpperCase(),
+          section: section,  // Add section field for Scheme B
+          rawRow: [A, section, room, subject]
+        });
       });
     });
   });
