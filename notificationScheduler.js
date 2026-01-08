@@ -4,6 +4,7 @@ const config = require('./config');
 // Module-level state for scheduler
 let timetable = [];
 let enrollments = [];
+let teacherAssignments = []; // Store teacher assignments for notifications
 let sentNotifications = new Set(); // Track sent notifications to avoid duplicates
 let isRunning = false;
 let cronJob = null;
@@ -41,8 +42,24 @@ async function loadSchedulerData(parseTimetableFn = null, parseStudentEnrollment
         courseCode: enrollment.courseCode
       }));
       
+      // Get teacher assignments with teacher data
+      const { getTeacherAssignmentModel } = require('./models/TeacherAssignment');
+      const TeacherAssignment = getTeacherAssignmentModel();
+      const assignmentDocs = await TeacherAssignment.find({ isActive: true })
+        .populate('teacher');
+      
+      teacherAssignments = assignmentDocs.map(assignment => ({
+        teacherId: assignment.teacher._id,
+        name: assignment.teacher.name,
+        email: assignment.teacher.email,
+        courseCode: assignment.courseCode,
+        schema: assignment.schema,
+        section: assignment.section || null // Section is required for matching
+      }));
+      
       console.log(`Loaded ${timetable.length} timetable entries from MongoDB`);
       console.log(`Loaded ${enrollments.length} student enrollments from MongoDB`);
+      console.log(`Loaded ${teacherAssignments.length} teacher assignments from MongoDB`);
     } else if (parseTimetableFn && parseStudentEnrollmentsFn) {
       useMongoDB = false;
       console.log('Using Excel file as data source...');
@@ -172,15 +189,36 @@ async function checkAndNotify(sendBulkNotificationsFn) {
           continue; // Already sent today, skip this class
         }
 
-        // Find enrolled students for this course
+        // Find enrolled students for this course (any section)
         const enrolledStudents = enrollments.filter(
           enrollment => enrollment.courseCode.toUpperCase() === classEntry.courseCode.toUpperCase()
         );
 
-        if (enrolledStudents.length > 0) {
+        // Find assigned teachers for this course - MUST match section exactly
+        const assignedTeachers = teacherAssignments.filter(assignment => {
+          // Match course code
+          if (assignment.courseCode.toUpperCase() !== classEntry.courseCode.toUpperCase()) {
+            return false;
+          }
+          // Match schema
+          if (assignment.schema !== classEntry.schema) {
+            return false;
+          }
+          // Match section exactly (both must have section and they must match)
+          if (assignment.section && classEntry.section) {
+            return assignment.section.toUpperCase() === classEntry.section.toUpperCase();
+          }
+          // If assignment has no section, don't match (teachers must have specific section assignments)
+          // If class has no section but assignment does, don't match
+          return false;
+        });
+
+        // Only add to upcoming classes if there are students OR teachers to notify
+        if (enrolledStudents.length > 0 || assignedTeachers.length > 0) {
           upcomingClasses.push({
             classInfo: classEntry,
             students: enrolledStudents,
+            teachers: assignedTeachers,
             notificationKey,
             timeDifference: timeDifference // Include time difference for logging
           });
@@ -201,7 +239,7 @@ async function checkAndNotify(sendBulkNotificationsFn) {
 
   // Send notifications
   for (const upcomingClass of upcomingClasses) {
-    const { classInfo, students, notificationKey, timeDifference } = upcomingClass;
+    const { classInfo, students, teachers, notificationKey, timeDifference } = upcomingClass;
     
     const hoursUntil = Math.floor(timeDifference / 60);
     const minutesUntil = timeDifference % 60;
@@ -213,15 +251,35 @@ async function checkAndNotify(sendBulkNotificationsFn) {
     console.log(`  Time: ${classInfo.time.start.hour}:${String(classInfo.time.start.minute).padStart(2, '0')}`);
     console.log(`  Starts in: ${timeUntilStr}`);
     console.log(`  Room: ${classInfo.room || 'N/A'}`);
+    console.log(`  Section: ${classInfo.section || 'N/A'}`);
     console.log(`  Students enrolled: ${students.length}`);
+    console.log(`  Teachers assigned: ${teachers ? teachers.length : 0}`);
 
-    const notifications = students.map(student => ({
+    // Create notifications for students
+    const studentNotifications = students.map(student => ({
       student,
-      classInfo
+      classInfo,
+      recipientType: 'student'
     }));
 
+    // Create notifications for teachers (only those assigned to this specific section)
+    const teacherNotifications = (teachers || []).map(teacher => ({
+      student: { // Use same structure as student for compatibility
+        name: teacher.name,
+        email: teacher.email,
+        studentId: teacher.teacherId
+      },
+      classInfo,
+      recipientType: 'teacher'
+    }));
+
+    // Combine all notifications
+    const allNotifications = [...studentNotifications, ...teacherNotifications];
+
     // Send emails
-    await sendBulkNotificationsFn(notifications);
+    if (allNotifications.length > 0) {
+      await sendBulkNotificationsFn(allNotifications);
+    }
 
     // Mark as sent
     sentNotifications.add(notificationKey);
@@ -305,6 +363,7 @@ function getSchedulerState() {
   return {
     timetable: timetable,
     enrollments: enrollments,
+    teacherAssignments: teacherAssignments,
     currentDay: getCurrentDay()
   };
 }

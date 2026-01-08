@@ -44,12 +44,16 @@ async function ensureInitialized() {
 
 /**
  * Send class reminder notification
+ * @param {Object} student - Student/Teacher object with name, email
+ * @param {Object} classInfo - Class information
+ * @param {String} recipientType - 'student' or 'teacher' (optional, defaults to 'student')
  */
-async function sendClassReminder(student, classInfo) {
+async function sendClassReminder(student, classInfo, recipientType = 'student') {
   await ensureInitialized();
 
   const { name, email } = student;
-  const { courseCode, courseName, time, room, day, instructor } = classInfo;
+  const { courseCode, courseName, time, room, day, instructor, section, schema } = classInfo;
+  const isTeacher = recipientType === 'teacher';
 
   const dayNames = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const dayName = dayNames[day] || `Day ${day}`;
@@ -58,7 +62,9 @@ async function sendClassReminder(student, classInfo) {
     ? `${String(time.start.hour).padStart(2, '0')}:${String(time.start.minute).padStart(2, '0')}`
     : 'N/A';
 
-  const subject = `Class Reminder: ${courseCode || courseName} - Starting in 30 minutes`;
+  const subject = isTeacher 
+    ? `Teaching Reminder: ${courseCode || courseName} - Section ${section || 'N/A'} - Starting in 30 minutes`
+    : `Class Reminder: ${courseCode || courseName} - Starting in 30 minutes`;
   
   const html = `
     <!DOCTYPE html>
@@ -81,18 +87,20 @@ async function sendClassReminder(student, classInfo) {
         </div>
         <div class="content">
           <p>Hello <strong>${name}</strong>,</p>
-          <p>This is a reminder that you have a class starting in <span class="highlight">30 minutes</span>.</p>
+          <p>This is a reminder that you ${isTeacher ? 'are teaching' : 'have'} a class starting in <span class="highlight">30 minutes</span>.</p>
           
           <div class="class-info">
             <h3>Class Details:</h3>
             <p><strong>Course:</strong> ${courseCode} - ${courseName || 'N/A'}</p>
+            ${section ? `<p><strong>Section:</strong> ${section}</p>` : ''}
+            ${schema ? `<p><strong>Schema:</strong> ${schema}</p>` : ''}
             <p><strong>Day:</strong> ${dayName}</p>
             <p><strong>Time:</strong> ${timeStr}</p>
             ${room ? `<p><strong>Room:</strong> ${room}</p>` : ''}
-            ${instructor ? `<p><strong>Instructor:</strong> ${instructor}</p>` : ''}
+            ${instructor && !isTeacher ? `<p><strong>Instructor:</strong> ${instructor}</p>` : ''}
           </div>
           
-          <p>Please make sure to arrive on time!</p>
+          <p>${isTeacher ? 'Please make sure you are ready to teach!' : 'Please make sure to arrive on time!'}</p>
         </div>
         <div class="footer">
           <p>This is an automated notification from the Timetable Notification System.</p>
@@ -104,20 +112,22 @@ async function sendClassReminder(student, classInfo) {
   `;
 
   const text = `
-Class Reminder
+${isTeacher ? 'Teaching Reminder' : 'Class Reminder'}
 
 Hello ${name},
 
-This is a reminder that you have a class starting in 30 minutes.
+This is a reminder that you ${isTeacher ? 'are teaching' : 'have'} a class starting in 30 minutes.
 
 Class Details:
 - Course: ${courseCode} - ${courseName || 'N/A'}
+${section ? `- Section: ${section}\n` : ''}
+${schema ? `- Schema: ${schema}\n` : ''}
 - Day: ${dayName}
 - Time: ${timeStr}
 ${room ? `- Room: ${room}\n` : ''}
-${instructor ? `- Instructor: ${instructor}\n` : ''}
+${instructor && !isTeacher ? `- Instructor: ${instructor}\n` : ''}
 
-Please make sure to arrive on time!
+${isTeacher ? 'Please make sure you are ready to teach!' : 'Please make sure to arrive on time!'}
 
 ---
 This is an automated notification from the Timetable Notification System.
@@ -155,9 +165,11 @@ async function sendBulkNotifications(notifications) {
   const results = [];
   
   for (const notification of notifications) {
-    const result = await sendClassReminder(notification.student, notification.classInfo);
+    const recipientType = notification.recipientType || 'student';
+    const result = await sendClassReminder(notification.student, notification.classInfo, recipientType);
     results.push({
-      student: notification.student.email,
+      recipient: notification.student.email,
+      recipientType: recipientType,
       ...result
     });
     
@@ -167,8 +179,10 @@ async function sendBulkNotifications(notifications) {
 
   const successCount = results.filter(r => r.success).length;
   const failCount = results.length - successCount;
+  const teacherCount = results.filter(r => r.recipientType === 'teacher' && r.success).length;
+  const studentCount = results.filter(r => r.recipientType === 'student' && r.success).length;
   
-  console.log(`Bulk notification complete: ${successCount} sent, ${failCount} failed`);
+  console.log(`Bulk notification complete: ${successCount} sent (${studentCount} students, ${teacherCount} teachers), ${failCount} failed`);
   return results;
 }
 

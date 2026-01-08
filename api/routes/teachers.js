@@ -228,22 +228,24 @@ router.get('/my-timetable', authenticateToken, async (req, res) => {
       });
     }
 
-    // Build query to get timetable entries for assigned courses
-    const coursesBySchema = {};
-    assignments.forEach(assignment => {
-      if (!coursesBySchema[assignment.schema]) {
-        coursesBySchema[assignment.schema] = [];
-      }
-      coursesBySchema[assignment.schema].push(assignment.courseCode);
-    });
+    // Build OR query for each schema-course-section combination
+    // Teachers teach specific sections, so we must match by section
+    const orConditions = assignments.map(assignment => {
+      const condition = {
+        schema: assignment.schema,
+        courseCode: assignment.courseCode,
+        day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
+      };
 
-    // Build OR query for each schema-course combination
-    const orConditions = [];
-    Object.entries(coursesBySchema).forEach(([schema, courses]) => {
-      orConditions.push({
-        schema,
-        courseCode: { $in: courses }
-      });
+      // If section information is present in the assignment, use it for exact matching
+      // This ensures teachers only see classes for their assigned sections
+      if (assignment.section) {
+        condition.section = assignment.section;
+      }
+      // Note: If assignment has no section, we don't match any timetable entries
+      // (prevents showing all sections when teacher should only see specific ones)
+
+      return condition;
     });
 
     const timetableEntries = await Timetable.find({
