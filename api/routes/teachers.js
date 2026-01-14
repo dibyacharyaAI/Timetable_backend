@@ -533,37 +533,121 @@ router.get('/conflicts', authenticateToken, requireAdmin, async (req, res) => {
 /**
  * Get all teachers with their assignments (Admin only)
  * GET /api/teachers
+ * Query params:
+ *   - schema (optional): Filter by schema (A or B)
+ *   - courseCode (optional): Filter by course code
+ *   - section (optional): Filter by section
  */
 router.get('/', authenticateToken, requireAdmin, async (req, res) => {
   try {
     const Student = getStudentModel();
     const TeacherAssignment = getTeacherAssignmentModel();
 
-    const teachers = await Student.find({ role: 'teacher', isActive: true }).select('-password');
+    // Build filter for teachers
+    const teacherFilter = { role: 'teacher', isActive: true };
+    
+    // Build filter for assignments
+    const assignmentFilter = { isActive: true };
+    
+    // Optional filters
+    if (req.query.schema && ['A', 'B'].includes(req.query.schema.toUpperCase())) {
+      assignmentFilter.schema = req.query.schema.toUpperCase();
+    }
+    
+    if (req.query.courseCode) {
+      assignmentFilter.courseCode = String(req.query.courseCode).toUpperCase().trim();
+    }
+    
+    if (req.query.section) {
+      assignmentFilter.section = String(req.query.section).toUpperCase().trim();
+    }
 
-    const teachersWithAssignments = await Promise.all(
-      teachers.map(async (teacher) => {
-        const assignments = await TeacherAssignment.find({
-          teacher: teacher._id,
-          isActive: true
-        }).select('courseCode schema semester');
+    // Get all teachers
+    const teachers = await Student.find(teacherFilter).select('-password').sort({ name: 1 });
 
-        return {
-          id: teacher._id,
-          name: teacher.name,
-          email: teacher.email,
-          studentId: teacher.studentId,
-          assignments: assignments,
-          schemasTeaching: [...new Set(assignments.map(a => a.schema))],
-          coursesCount: assignments.length
-        };
-      })
-    );
+    // Get all assignments matching the filter
+    const allAssignments = await TeacherAssignment.find(assignmentFilter)
+      .select('teacher courseCode schema section semester')
+      .lean();
+
+    // Create a map of teacher ID to assignments
+    const assignmentsByTeacher = new Map();
+    allAssignments.forEach(assignment => {
+      const teacherId = assignment.teacher.toString();
+      if (!assignmentsByTeacher.has(teacherId)) {
+        assignmentsByTeacher.set(teacherId, []);
+      }
+      assignmentsByTeacher.get(teacherId).push({
+        courseCode: assignment.courseCode,
+        schema: assignment.schema,
+        section: assignment.section || null,
+        semester: assignment.semester || 'SPRING-2026'
+      });
+    });
+
+    // Build response with teachers and their assignments
+    const teachersWithAssignments = teachers.map(teacher => {
+      const teacherId = teacher._id.toString();
+      const assignments = assignmentsByTeacher.get(teacherId) || [];
+      
+      // Group assignments by course for better organization
+      const assignmentsByCourse = {};
+      assignments.forEach(assignment => {
+        const key = `${assignment.courseCode}-${assignment.schema}`;
+        if (!assignmentsByCourse[key]) {
+          assignmentsByCourse[key] = {
+            courseCode: assignment.courseCode,
+            schema: assignment.schema,
+            sections: [],
+            semester: assignment.semester
+          };
+        }
+        if (assignment.section) {
+          assignmentsByCourse[key].sections.push(assignment.section);
+        }
+      });
+
+      // Convert to array and sort sections
+      const organizedAssignments = Object.values(assignmentsByCourse).map(course => {
+        course.sections.sort();
+        return course;
+      });
+
+      return {
+        id: teacher._id,
+        name: teacher.name,
+        email: teacher.email,
+        studentId: teacher.studentId,
+        phone: teacher.phone || null,
+        assignments: organizedAssignments,
+        assignmentsDetailed: assignments, // Full list with all section entries
+        totalAssignments: assignments.length,
+        uniqueCourses: organizedAssignments.length,
+        schemasTeaching: [...new Set(assignments.map(a => a.schema))].sort(),
+        sectionsTeaching: [...new Set(assignments.filter(a => a.section).map(a => a.section))].sort()
+      };
+    });
+
+    // Filter out teachers with no assignments if filter is applied
+    let filteredTeachers = teachersWithAssignments;
+    if (req.query.schema || req.query.courseCode || req.query.section) {
+      filteredTeachers = teachersWithAssignments.filter(teacher => teacher.totalAssignments > 0);
+    }
+
+    // Calculate summary statistics
+    const summary = {
+      totalTeachers: filteredTeachers.length,
+      teachersWithAssignments: filteredTeachers.filter(t => t.totalAssignments > 0).length,
+      totalAssignments: filteredTeachers.reduce((sum, t) => sum + t.totalAssignments, 0),
+      uniqueCourses: [...new Set(filteredTeachers.flatMap(t => t.assignments.map(a => a.courseCode)))].length,
+      schemas: [...new Set(filteredTeachers.flatMap(t => t.schemasTeaching))].sort()
+    };
 
     res.json({
       success: true,
-      count: teachersWithAssignments.length,
-      data: teachersWithAssignments
+      count: filteredTeachers.length,
+      summary: summary,
+      data: filteredTeachers
     });
   } catch (error) {
     res.status(500).json({

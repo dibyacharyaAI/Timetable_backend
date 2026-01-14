@@ -85,7 +85,7 @@ async function saveTimetableEntries(timetableData) {
           instructor: (entry.instructor || '').trim(),
           semester: (entry.semester || 'SPRING-2026').trim(),
           schema: (entry.schema || 'A').toUpperCase(),
-          section: entry.section || null  // Add section field
+          section: entry.section ? String(entry.section).trim().toUpperCase() : null  // Normalize section to uppercase
         };
 
         // Check if entry already exists (same day, time, course, schema, and section)

@@ -13,6 +13,119 @@ const {
   organizeMonthly 
 } = require('../../utils/timeFormatter');
 
+/**
+ * Enrich timetable entries with teacher/instructor information from TeacherAssignment
+ * @param {Array} entries - Array of timetable entries
+ * @returns {Array} Entries with added instructor information
+ */
+async function enrichTimetableWithTeachers(entries) {
+  try {
+    const { getTeacherAssignmentModel } = require('../../models/TeacherAssignment');
+    const { getStudentModel } = require('../../models/Student');
+    const TeacherAssignment = getTeacherAssignmentModel();
+    const Student = getStudentModel();
+
+    // Convert entries to plain objects if they're Mongoose documents
+    const plainEntries = entries.map(entry => entry.toObject ? entry.toObject() : entry);
+
+    // Get all unique courseCode + schema + section combinations
+    const uniqueCombinations = new Set();
+    plainEntries.forEach(entry => {
+      if (entry.courseCode && entry.schema) {
+        // Include entries with or without section
+        const section = entry.section ? String(entry.section).trim().toUpperCase() : null;
+        const key = `${entry.courseCode.toUpperCase()}|${entry.schema.toUpperCase()}|${section || 'NULL'}`;
+        uniqueCombinations.add(key);
+      }
+    });
+
+    // Fetch all relevant teacher assignments in one query
+    const assignmentQueries = Array.from(uniqueCombinations).map(key => {
+      const [courseCode, schema, sectionStr] = key.split('|');
+      const query = {
+        courseCode: courseCode.toUpperCase(),
+        schema: schema.toUpperCase(),
+        isActive: true
+      };
+      
+      // Handle section: if it's 'NULL', match entries without section or with null section
+      if (sectionStr === 'NULL') {
+        query.$or = [
+          { section: null },
+          { section: { $exists: false } }
+        ];
+      } else {
+        query.section = sectionStr;
+      }
+      
+      return query;
+    });
+
+    // Get all teacher assignments matching these combinations
+    const assignments = await TeacherAssignment.find({
+      $or: assignmentQueries
+    }).populate('teacher', 'name email studentId').lean();
+
+    // Create a lookup map: courseCode|schema|section -> array of teachers
+    const teacherMap = new Map();
+    assignments.forEach(assignment => {
+      const section = assignment.section ? String(assignment.section).trim().toUpperCase() : 'NULL';
+      const key = `${assignment.courseCode.toUpperCase()}|${assignment.schema.toUpperCase()}|${section}`;
+      if (!teacherMap.has(key)) {
+        teacherMap.set(key, []);
+      }
+      if (assignment.teacher && assignment.teacher._id) {
+        teacherMap.get(key).push({
+          _id: assignment.teacher._id,
+          name: assignment.teacher.name,
+          email: assignment.teacher.email,
+          studentId: assignment.teacher.studentId
+        });
+      }
+    });
+
+    // Enrich each entry with teacher information
+    const enrichedEntries = plainEntries.map(entry => {
+      const enriched = { ...entry };
+      
+      if (entry.courseCode && entry.schema) {
+        const section = entry.section ? String(entry.section).trim().toUpperCase() : 'NULL';
+        const key = `${entry.courseCode.toUpperCase()}|${entry.schema.toUpperCase()}|${section}`;
+        const teachers = teacherMap.get(key) || [];
+        
+        if (teachers.length > 0) {
+          // Add instructor information
+          enriched.instructors = teachers;
+          // For backward compatibility, set instructor field to first teacher's name
+          enriched.instructor = teachers.map(t => t.name).join(', ');
+          // Also add instructorEmail for convenience
+          enriched.instructorEmail = teachers.map(t => t.email).join(', ');
+        } else {
+          // Keep existing instructor field if no teacher assignment found
+          enriched.instructors = [];
+          // If no teacher assignment found, keep original instructor field if it exists
+          if (!enriched.instructor) {
+            enriched.instructor = '';
+          }
+        }
+      } else {
+        enriched.instructors = [];
+        if (!enriched.instructor) {
+          enriched.instructor = '';
+        }
+      }
+
+      return enriched;
+    });
+
+    return enrichedEntries;
+  } catch (error) {
+    console.error('Error enriching timetable with teachers:', error);
+    // Return original entries if enrichment fails
+    return entries.map(entry => entry.toObject ? entry.toObject() : entry);
+  }
+}
+
 // Configure multer for file uploads
 const uploadsDir = path.join(__dirname, '../../uploads');
 if (!fs.existsSync(uploadsDir)) {
@@ -166,7 +279,11 @@ router.get('/', optionalAuth, async (req, res) => {
     }
 
     const entries = await getTimetableEntries(filters);
-    const formattedEntries = formatTimetableEntries(entries);
+    
+    // Enrich entries with teacher/instructor information from TeacherAssignment
+    const enrichedEntries = await enrichTimetableWithTeachers(entries);
+    
+    const formattedEntries = formatTimetableEntries(enrichedEntries);
     
     // Support different view types
     const view = req.query.view ? req.query.view.toLowerCase() : 'flat';
@@ -224,7 +341,11 @@ router.get('/day/:day', optionalAuth, async (req, res) => {
     }
 
     const entries = await getTimetableEntries(filters);
-    const formattedEntries = formatTimetableEntries(entries);
+    
+    // Enrich entries with teacher/instructor information from TeacherAssignment
+    const enrichedEntries = await enrichTimetableWithTeachers(entries);
+    
+    const formattedEntries = formatTimetableEntries(enrichedEntries);
     
     const view = req.query.view ? req.query.view.toLowerCase() : 'flat';
     let responseData;
@@ -329,7 +450,11 @@ router.post('/search', authenticateToken, requireAdmin, async (req, res) => {
     }
 
     const entries = await getTimetableEntries(filters);
-    const formattedEntries = formatTimetableEntries(entries);
+    
+    // Enrich entries with teacher/instructor information from TeacherAssignment
+    const enrichedEntries = await enrichTimetableWithTeachers(entries);
+    
+    const formattedEntries = formatTimetableEntries(enrichedEntries);
 
     res.json({
       success: true,
