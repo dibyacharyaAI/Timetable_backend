@@ -359,7 +359,7 @@ router.get('/availability/:teacherId', authenticateToken, requireAdmin, async (r
 
     const schedule = await Timetable.find({
       $or: orConditions
-    }).sort({ schema: 1, day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+    }).sort({ schema: 1, day: 1, 'time.start.hour': 1, 'time.start.minute': 1 }).lean();
 
     // Detect conflicts for this teacher
     const { detectConflicts } = require('../../utils/conflictDetector');
