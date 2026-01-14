@@ -539,11 +539,16 @@ router.get('/courses', authenticateToken, requireAdmin, async (req, res) => {
 /**
  * Get timetable statistics (Admin only)
  * GET /api/timetable/stats
+ * Returns: Statistics including teacher list for availability feature
  */
 router.get('/stats', authenticateToken, requireAdmin, async (req, res) => {
   try {
     const { getTimetableModel } = require('../../models/Timetable');
+    const { getTeacherAssignmentModel } = require('../../models/TeacherAssignment');
+    const { getStudentModel } = require('../../models/Student');
     const Timetable = getTimetableModel();
+    const TeacherAssignment = getTeacherAssignmentModel();
+    const Student = getStudentModel();
 
     const totalEntries = await Timetable.countDocuments();
     
@@ -554,8 +559,18 @@ router.get('/stats', authenticateToken, requireAdmin, async (req, res) => {
     // Get all unique courses (across both schemas)
     const uniqueCourses = await Timetable.distinct('courseCode');
     
-    // Get unique instructors (from timetable entries)
-    const uniqueInstructors = await Timetable.distinct('instructor');
+    // Get unique instructors from TeacherAssignment (not from Timetable entries)
+    // This is the correct source since instructors are linked via TeacherAssignment
+    const activeAssignments = await TeacherAssignment.find({ isActive: true })
+      .populate('teacher', 'name email')
+      .lean();
+    
+    const uniqueTeacherIds = new Set();
+    activeAssignments.forEach(assignment => {
+      if (assignment.teacher && assignment.teacher._id) {
+        uniqueTeacherIds.add(assignment.teacher._id.toString());
+      }
+    });
     
     // Get unique rooms
     const uniqueRooms = await Timetable.distinct('room');
@@ -566,6 +581,21 @@ router.get('/stats', authenticateToken, requireAdmin, async (req, res) => {
       { $sort: { _id: 1 } }
     ]);
 
+    // Get teacher list for availability feature
+    // Frontend needs this to call /api/teachers/availability/:teacherId
+    const teachers = await Student.find({ 
+      role: 'teacher', 
+      isActive: true 
+    })
+      .select('_id name')
+      .sort({ name: 1 })
+      .lean();
+
+    const teachersList = teachers.map(teacher => ({
+      id: teacher._id.toString(),
+      name: teacher.name
+    }));
+
     res.json({
       success: true,
       statistics: {
@@ -575,9 +605,10 @@ router.get('/stats', authenticateToken, requireAdmin, async (req, res) => {
           B: uniqueCoursesSchemaB.length
         },
         uniqueCourses: uniqueCourses.length,
-        uniqueInstructors: uniqueInstructors.filter(i => i && i.trim() !== '').length,
+        uniqueInstructors: uniqueTeacherIds.size,
         uniqueRooms: uniqueRooms.filter(r => r && r.trim() !== '').length,
-        byDay: dayDistribution
+        byDay: dayDistribution,
+        teachers: teachersList  // Added for availability feature
       }
     });
   } catch (error) {
