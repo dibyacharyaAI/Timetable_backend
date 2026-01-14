@@ -340,21 +340,28 @@ router.get('/availability/:teacherId', authenticateToken, requireAdmin, async (r
       });
     }
 
-    // Build query for timetable
-    const coursesBySchema = {};
-    assignments.forEach(assignment => {
-      if (!coursesBySchema[assignment.schema]) {
-        coursesBySchema[assignment.schema] = [];
-      }
-      coursesBySchema[assignment.schema].push(assignment.courseCode);
-    });
-
+    // Build query for timetable - group by schema, courseCode, and section
+    // If teacher has section assignments, only return entries for those sections
+    // If no section assigned, return all entries for that course/schema
     const orConditions = [];
-    Object.entries(coursesBySchema).forEach(([schema, courses]) => {
-      orConditions.push({
-        schema,
-        courseCode: { $in: courses }
-      });
+    
+    assignments.forEach(assignment => {
+      const condition = {
+        schema: assignment.schema,
+        courseCode: assignment.courseCode
+      };
+
+      // If section is assigned, filter by that specific section
+      // Normalize section to uppercase for consistent matching
+      if (assignment.section) {
+        condition.section = String(assignment.section).trim().toUpperCase();
+      } else {
+        // If no section assigned, don't filter by section (will match all sections)
+        // This handles cases where teacher teaches all sections of a course
+        condition.section = { $exists: true }; // Match entries that have any section
+      }
+
+      orConditions.push(condition);
     });
 
     const schedule = await Timetable.find({
