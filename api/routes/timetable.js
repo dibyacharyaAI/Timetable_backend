@@ -546,20 +546,24 @@ router.get('/stats', authenticateToken, requireAdmin, async (req, res) => {
     const Timetable = getTimetableModel();
 
     const totalEntries = await Timetable.countDocuments();
-    const schemaACount = await Timetable.countDocuments({ schema: 'A' });
-    const schemaBCount = await Timetable.countDocuments({ schema: 'B' });
-
+    
+    // Get unique courses per schema
+    const uniqueCoursesSchemaA = await Timetable.distinct('courseCode', { schema: 'A' });
+    const uniqueCoursesSchemaB = await Timetable.distinct('courseCode', { schema: 'B' });
+    
+    // Get all unique courses (across both schemas)
     const uniqueCourses = await Timetable.distinct('courseCode');
+    
+    // Get unique instructors (from timetable entries)
     const uniqueInstructors = await Timetable.distinct('instructor');
+    
+    // Get unique rooms
     const uniqueRooms = await Timetable.distinct('room');
 
+    // Day distribution
     const dayDistribution = await Timetable.aggregate([
       { $group: { _id: '$day', count: { $sum: 1 } } },
       { $sort: { _id: 1 } }
-    ]);
-
-    const schemaDistribution = await Timetable.aggregate([
-      { $group: { _id: '$schema', count: { $sum: 1 } } }
     ]);
 
     res.json({
@@ -567,14 +571,13 @@ router.get('/stats', authenticateToken, requireAdmin, async (req, res) => {
       statistics: {
         total: totalEntries,
         bySchema: {
-          A: schemaACount,
-          B: schemaBCount
+          A: uniqueCoursesSchemaA.length,
+          B: uniqueCoursesSchemaB.length
         },
         uniqueCourses: uniqueCourses.length,
         uniqueInstructors: uniqueInstructors.filter(i => i && i.trim() !== '').length,
         uniqueRooms: uniqueRooms.filter(r => r && r.trim() !== '').length,
-        byDay: dayDistribution,
-        bySchemaDetailed: schemaDistribution
+        byDay: dayDistribution
       }
     });
   } catch (error) {
