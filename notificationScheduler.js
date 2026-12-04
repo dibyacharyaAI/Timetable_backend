@@ -35,12 +35,16 @@ async function loadSchedulerData(parseTimetableFn = null, parseStudentEnrollment
       const Student = getStudentModel();
       const enrollmentDocs = await Enrollment.find({ isActive: true }).populate('student');
       
-      enrollments = enrollmentDocs.map(enrollment => ({
-        studentId: enrollment.student.studentId || '',
-        name: enrollment.student.name,
-        email: enrollment.student.email,
-        courseCode: enrollment.courseCode
-      }));
+      // Skip enrollments whose student record was deleted (populate returns null)
+      enrollments = enrollmentDocs
+        .filter(enrollment => enrollment.student)
+        .map(enrollment => ({
+          studentId: enrollment.student.studentId || '',
+          name: enrollment.student.name,
+          email: enrollment.student.email,
+          courseCode: enrollment.courseCode,
+          section: enrollment.section || null
+        }));
       
       // Get teacher assignments with teacher data
       const { getTeacherAssignmentModel } = require('./models/TeacherAssignment');
@@ -48,7 +52,9 @@ async function loadSchedulerData(parseTimetableFn = null, parseStudentEnrollment
       const assignmentDocs = await TeacherAssignment.find({ isActive: true })
         .populate('teacher');
       
-      teacherAssignments = assignmentDocs.map(assignment => ({
+      teacherAssignments = assignmentDocs
+        .filter(assignment => assignment.teacher)
+        .map(assignment => ({
         teacherId: assignment.teacher._id,
         name: assignment.teacher.name,
         email: assignment.teacher.email,
@@ -116,6 +122,15 @@ async function checkAndNotify(sendBulkNotificationsFn) {
   }
 
   isRunning = true;
+  try {
+    await runNotificationCheck(sendBulkNotificationsFn);
+  } finally {
+    // Always release the lock, even if loading or sending throws
+    isRunning = false;
+  }
+}
+
+async function runNotificationCheck(sendBulkNotificationsFn) {
   const currentDay = getCurrentDay();
   const currentTime = getCurrentTimeInMinutes();
   const notificationTime = config.notificationTimeBeforeClass; // Default: 24 hours (1440 minutes)
@@ -137,7 +152,7 @@ async function checkAndNotify(sendBulkNotificationsFn) {
   // Find classes that start within the notification window
   for (const classEntry of timetable) {
     const classStartTime = timeToMinutes(classEntry.time);
-    if (!classStartTime) continue;
+    if (classStartTime === null) continue; // 00:00 is a valid start time
 
     // Check all possible days within the window
     for (let daysOffset = 0; daysOffset <= maxDaysAhead; daysOffset++) {
@@ -182,16 +197,19 @@ async function checkAndNotify(sendBulkNotificationsFn) {
         // Format: courseCode-day-startTime-date
         const today = new Date();
         const dateKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-        const notificationKey = `${classEntry.courseCode}-${classEntry.day}-${classStartTime}-${dateKey}`;
+        // Include schema and section: different sections of a course can meet at the same time
+        const notificationKey = `${classEntry.courseCode}-${classEntry.schema || ''}-${classEntry.section || ''}-${classEntry.day}-${classStartTime}-${dateKey}`;
         
         // Skip if already sent today
         if (sentNotifications.has(notificationKey)) {
           continue; // Already sent today, skip this class
         }
 
-        // Find enrolled students for this course (any section)
-        const enrolledStudents = enrollments.filter(
-          enrollment => enrollment.courseCode.toUpperCase() === classEntry.courseCode.toUpperCase()
+        // Find enrolled students for this course - must be in this class's section
+        const enrolledStudents = enrollments.filter(enrollment =>
+          enrollment.courseCode.toUpperCase() === classEntry.courseCode.toUpperCase() &&
+          enrollment.section && classEntry.section &&
+          enrollment.section.toUpperCase() === classEntry.section.toUpperCase()
         );
 
         // Find assigned teachers for this course - MUST match section exactly
@@ -231,7 +249,6 @@ async function checkAndNotify(sendBulkNotificationsFn) {
   if (upcomingClasses.length === 0) {
     console.log(`No classes found starting in ${notificationTime} minutes (${Math.floor(notificationTime / 60)} hours ${notificationTime % 60} minutes).`);
     console.log(`Current time: ${Math.floor(currentTime / 60)}:${String(currentTime % 60).padStart(2, '0')}, Current day: ${currentDay}`);
-    isRunning = false;
     return;
   }
 
@@ -259,7 +276,8 @@ async function checkAndNotify(sendBulkNotificationsFn) {
     const studentNotifications = students.map(student => ({
       student,
       classInfo,
-      recipientType: 'student'
+      recipientType: 'student',
+      timeUntil: timeUntilStr
     }));
 
     // Create notifications for teachers (only those assigned to this specific section)
@@ -270,7 +288,8 @@ async function checkAndNotify(sendBulkNotificationsFn) {
         studentId: teacher.teacherId
       },
       classInfo,
-      recipientType: 'teacher'
+      recipientType: 'teacher',
+      timeUntil: timeUntilStr
     }));
 
     // Combine all notifications
@@ -288,7 +307,6 @@ async function checkAndNotify(sendBulkNotificationsFn) {
   // Clean up old notification keys (older than 24 hours)
   cleanupOldNotifications();
 
-  isRunning = false;
   console.log('Notification check complete.\n');
 }
 

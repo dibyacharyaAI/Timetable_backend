@@ -496,7 +496,7 @@ router.get('/conflicts', authenticateToken, requireAdmin, async (req, res) => {
     const { checkAllTeacherConflicts } = require('../../utils/conflictDetector');
 
     // Get all timetable entries
-    const allEntries = await Timetable.find({}).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+    const allEntries = await Timetable.find({}).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 }).lean();
     
     // Get all teacher assignments (convert to plain objects to avoid Mongoose document issues)
     const allAssignments = await TeacherAssignment.find({ isActive: true }).lean();

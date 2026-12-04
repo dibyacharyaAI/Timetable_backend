@@ -7,7 +7,7 @@ const { saveEnrollments } = require('../services/mongoDataService');
 
 /**
  * Simple CSV parser for small files.
- * Expects header row: Student ID,Name,Email,Role,Course Code
+ * Expects header row: Student ID,Name,Email,Role,Course Code,Section
  */
 function parseCsv(filePath) {
   const raw = fs.readFileSync(filePath, 'utf8');
@@ -27,6 +27,7 @@ function parseCsv(filePath) {
   const emailIdx = header.indexOf('email');
   const roleIdx = header.indexOf('role');
   const courseCodeIdx = header.indexOf('course code');
+  const sectionIdx = header.indexOf('section');
 
   if (nameIdx === -1 || emailIdx === -1 || courseCodeIdx === -1) {
     throw new Error('CSV header must contain at least Name, Email, Course Code (and optionally Student ID, Role)');
@@ -43,6 +44,7 @@ function parseCsv(filePath) {
     const email = (cols[emailIdx] || '').trim();
     const roleRaw = roleIdx !== -1 ? (cols[roleIdx] || '').trim().toLowerCase() : '';
     const courseCode = (cols[courseCodeIdx] || '').trim();
+    const section = sectionIdx !== -1 ? (cols[sectionIdx] || '').trim().toUpperCase() : '';
 
     if (!name || !email || !courseCode) {
       console.warn(`Skipping row ${i + 1}: missing required fields`);
@@ -57,6 +59,7 @@ function parseCsv(filePath) {
       email,
       role,
       courseCode,
+      section: section || null,
       semester: 'SPRING-2026'
     });
   }

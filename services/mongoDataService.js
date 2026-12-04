@@ -145,7 +145,9 @@ async function getTimetableEntries(filters = {}) {
 
     // Pass all filters directly to Mongoose query
     // The filters are already properly formatted from the routes
-    const entries = await Timetable.find(filters).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 });
+    // .lean(): the Timetable model has a field named "schema", which shadows Mongoose's
+    // Document#schema and makes nested getters (entry.time) throw on full documents.
+    const entries = await Timetable.find(filters).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1 }).lean();
     return entries;
   } catch (error) {
     throw new Error(`Error fetching timetable: ${error.message}`);
@@ -230,19 +232,23 @@ async function saveEnrollments(enrollmentsData) {
           await student.save();
         }
 
-        // Check if enrollment already exists
+        const courseCode = enrollment.courseCode.toUpperCase().trim();
+        const semester = enrollment.semester || 'SPRING-2026';
+        const section = enrollment.section ? String(enrollment.section).trim().toUpperCase() : null;
+
+        // A student takes a course in one section per semester
         const existing = await Enrollment.findOne({
           student: student._id,
-          courseCode: enrollment.courseCode.toUpperCase(),
-          semester: enrollment.semester || 'SPRING-2026'
+          courseCode,
+          semester
         });
 
         if (!existing) {
-          await Enrollment.create({
-            student: student._id,
-            courseCode: enrollment.courseCode.toUpperCase(),
-            semester: enrollment.semester || 'SPRING-2026'
-          });
+          await Enrollment.create({ student: student._id, courseCode, semester, section });
+          results.saved++;
+        } else if (section && existing.section !== section) {
+          existing.section = section;
+          await existing.save();
           results.saved++;
         }
       } catch (error) {
@@ -293,18 +299,22 @@ async function getStudentTimetable(studentEmail) {
       };
     }
 
-    // Build query conditions for course-section pairs
-    // Students are enrolled in specific sections, so we need to match both courseCode AND section
-    const orConditions = enrollments.map(enrollment => ({
+    const enrolledCourses = [...new Set(enrollments.map(e => e.courseCode))];
+
+    // Students attend one specific section of each course, so match courseCode AND section.
+    // Enrollments without a section can't be placed in the timetable; report them instead.
+    const sectioned = enrollments.filter(e => e.section);
+    const missingSection = enrollments.filter(e => !e.section).map(e => e.courseCode);
+
+    const orConditions = sectioned.map(enrollment => ({
       courseCode: enrollment.courseCode,
-      section: enrollment.section || null, // Handle legacy enrollments without section
+      section: enrollment.section.toUpperCase(),
       day: { $gte: 1, $lte: 5 } // Only Monday (1) through Friday (5)
     }));
 
-    // Get timetable entries for enrolled course-section pairs
-    const timetableEntries = await Timetable.find({
+    const timetableEntries = orConditions.length === 0 ? [] : await Timetable.find({
       $or: orConditions
-    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 });
+    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 }).lean();
 
     // Step 1: Deduplicate entries: same day, same time, same course, same section (in case of duplicate DB entries)
     const uniqueEntries = [];
@@ -362,7 +372,8 @@ async function getStudentTimetable(studentEmail) {
         role: student.role
       },
       timetable: conflictFreeEntries,
-      enrolledCourses: courseCodes,
+      enrolledCourses,
+      coursesMissingSection: missingSection.length > 0 ? missingSection : undefined,
       conflicts: conflicts.length > 0 ? conflicts : undefined // Include conflicts info if any
     };
   } catch (error) {
@@ -430,7 +441,7 @@ async function getTeacherTimetable(teacherEmail) {
     // Get timetable entries for courses teacher teaches
     const timetableEntries = await Timetable.find({
       $or: orConditions
-    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 });
+    }).sort({ day: 1, 'time.start.hour': 1, 'time.start.minute': 1, courseCode: 1 }).lean();
 
     // Step 1: Deduplicate entries: same day, same time, same course, same schema, same section
     const uniqueEntries = [];

@@ -23,15 +23,21 @@ async function importTimetable() {
     const excelArgPath = process.argv[2]; // optional: custom path as CLI arg
     const excelPath = excelArgPath
       ? path.resolve(excelArgPath)
-      : config.timetableFile; // uses auto-detected path from config.js
+      : config.timetableFile && path.resolve(config.timetableFile);
+
+    if (!excelPath) {
+      throw new Error('No Excel file given. Usage: npm run import:timetable -- <file.xlsx> [sheetName] [schema], or set TIMETABLE_FILE in .env');
+    }
+    const sheetName = process.argv[3] || 'Scheme-B';
+    const schema = (process.argv[4] || 'B').toUpperCase();
 
     console.log('2. Loading Excel file...');
     console.log(`   Path: ${excelPath}`);
     await loadWorkbook(excelPath);
 
     // 3. Parse timetable from Excel (Scheme B layout)
-    console.log('3. Parsing timetable data from Excel (Scheme B)...');
-    const timetableData = await parseTimetableSchemeB('Scheme-B');
+    console.log(`3. Parsing timetable data from sheet "${sheetName}" as Scheme ${schema}...`);
+    const timetableData = await parseTimetableSchemeB(sheetName, schema);
 
     if (!timetableData || timetableData.length === 0) {
       console.log('   ⚠ No timetable entries found in the Excel file.');

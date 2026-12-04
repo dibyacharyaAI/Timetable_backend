@@ -685,6 +685,7 @@ async function parseStudentEnrollments(sheetName = null) {
   const nameIndex = findColumnIndex(headers, ['name', 'student name', 'full name']);
   const emailIndex = findColumnIndex(headers, ['email', 'email address', 'e-mail']);
   const courseCodeIndex = findColumnIndex(headers, ['course code', 'code', 'course id', 'subject code']);
+  const sectionIndex = findColumnIndex(headers, ['section']);
 
     // Parse data rows
     for (let i = headerRowIndex + 1; i < rows.length; i++) {
@@ -698,6 +699,7 @@ async function parseStudentEnrollments(sheetName = null) {
       const name = nameIndex >= 0 ? String(row[nameIndex] || '').trim() : '';
       const email = emailIndex >= 0 ? String(row[emailIndex] || '').trim() : '';
       const courseCode = courseCodeIndex >= 0 ? String(row[courseCodeIndex] || '').trim() : '';
+      const section = sectionIndex >= 0 ? String(row[sectionIndex] || '').trim().toUpperCase() : '';
 
       // Validate email format
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -708,7 +710,8 @@ async function parseStudentEnrollments(sheetName = null) {
           studentId,
           name,
           email,
-          courseCode: courseCode.toUpperCase().trim()
+          courseCode: courseCode.toUpperCase().trim(),
+          section: section || null
         });
       }
     }
@@ -739,17 +742,25 @@ function parseDay(value) {
     const dayStr = String(value).toLowerCase().trim();
     const days = {
       'monday': 1, 'mon': 1, 'm': 1,
-      'tuesday': 2, 'tue': 2, 't': 2,
+      'tuesday': 2, 'tues': 2, 'tue': 2, 'tu': 2,
       'wednesday': 3, 'wed': 3, 'w': 3,
-      'thursday': 4, 'thu': 4, 'th': 4,
+      'thursday': 4, 'thurs': 4, 'thur': 4, 'thu': 4, 'th': 4,
       'friday': 5, 'fri': 5, 'f': 5,
-      'saturday': 6, 'sat': 6, 's': 6,
+      'saturday': 6, 'sat': 6, 'sa': 6,
       'sunday': 7, 'sun': 7, 'su': 7
     };
 
-    for (const [key, dayNum] of Object.entries(days)) {
-      if (dayStr.includes(key)) {
-        return dayNum;
+    // Exact abbreviations first (e.g. "T" alone is ambiguous, so it is not accepted)
+    if (days[dayStr] !== undefined) {
+      return days[dayStr];
+    }
+
+    // Then match the leading word, longest keys first so "th" wins over "t" etc.
+    const firstWord = (dayStr.match(/^[a-z]+/) || [''])[0];
+    const keys = Object.keys(days).filter(k => k.length >= 2).sort((a, b) => b.length - a.length);
+    for (const key of keys) {
+      if (firstWord.startsWith(key)) {
+        return days[key];
       }
     }
 

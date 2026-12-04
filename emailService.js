@@ -48,7 +48,7 @@ async function ensureInitialized() {
  * @param {Object} classInfo - Class information
  * @param {String} recipientType - 'student' or 'teacher' (optional, defaults to 'student')
  */
-async function sendClassReminder(student, classInfo, recipientType = 'student') {
+async function sendClassReminder(student, classInfo, recipientType = 'student', timeUntil = null) {
   await ensureInitialized();
 
   const { name, email } = student;
@@ -62,9 +62,10 @@ async function sendClassReminder(student, classInfo, recipientType = 'student') 
     ? `${String(time.start.hour).padStart(2, '0')}:${String(time.start.minute).padStart(2, '0')}`
     : 'N/A';
 
+  const whenStr = timeUntil ? `in ${timeUntil}` : `on ${dayName} at ${timeStr}`;
   const subject = isTeacher 
-    ? `Teaching Reminder: ${courseCode || courseName} - Section ${section || 'N/A'} - Starting in 30 minutes`
-    : `Class Reminder: ${courseCode || courseName} - Starting in 30 minutes`;
+    ? `Teaching Reminder: ${courseCode || courseName} - Section ${section || 'N/A'} - Starting ${whenStr}`
+    : `Class Reminder: ${courseCode || courseName} - Starting ${whenStr}`;
   
   const html = `
     <!DOCTYPE html>
@@ -87,7 +88,7 @@ async function sendClassReminder(student, classInfo, recipientType = 'student') 
         </div>
         <div class="content">
           <p>Hello <strong>${name}</strong>,</p>
-          <p>This is a reminder that you ${isTeacher ? 'are teaching' : 'have'} a class starting in <span class="highlight">30 minutes</span>.</p>
+          <p>This is a reminder that you ${isTeacher ? 'are teaching' : 'have'} a class starting <span class="highlight">${whenStr}</span>.</p>
           
           <div class="class-info">
             <h3>Class Details:</h3>
@@ -116,7 +117,7 @@ ${isTeacher ? 'Teaching Reminder' : 'Class Reminder'}
 
 Hello ${name},
 
-This is a reminder that you ${isTeacher ? 'are teaching' : 'have'} a class starting in 30 minutes.
+This is a reminder that you ${isTeacher ? 'are teaching' : 'have'} a class starting ${whenStr}.
 
 Class Details:
 - Course: ${courseCode} - ${courseName || 'N/A'}
@@ -166,7 +167,7 @@ async function sendBulkNotifications(notifications) {
   
   for (const notification of notifications) {
     const recipientType = notification.recipientType || 'student';
-    const result = await sendClassReminder(notification.student, notification.classInfo, recipientType);
+    const result = await sendClassReminder(notification.student, notification.classInfo, recipientType, notification.timeUntil);
     results.push({
       recipient: notification.student.email,
       recipientType: recipientType,
